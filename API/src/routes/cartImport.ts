@@ -26,13 +26,22 @@ export function createCartImportRouter(opts: { save: (csv: string) => Promise<Im
   const save = opts.save;
   const router = Router();
   router.use(cors({ origin: CIN7_ORIGIN, methods: ['POST'], allowedHeaders: ['Content-Type', 'X-Cart-Import-Key'], credentials: false, maxAge: 86400 }));
-  router.post('/', express.text({ type: '*/*', limit: '20mb' }), async (req, res) => {
+  // The key is checked before the body is read, so a stranger cannot make the API read a 20 MB upload.
+  const checkKey: express.RequestHandler = (req, res, next) => {
     if (!key()) return res.status(503).json({ error: 'Cart import is not set up. Add CART_IMPORT_KEY to the API.' });
     if (!keyMatches(req.headers['x-cart-import-key'], key())) return res.status(401).json({ error: 'Unauthorized' });
-    const result = await save(String(req.body ?? ''));
-    if ('error' in result) return res.status(400).json(result);
-    console.log(`Cart import: ${result.newLines} new line(s), ${result.alreadyHad} already held, ${result.skipped} skipped.`);
-    res.json(result);
+    next();
+  };
+  router.post('/', checkKey, express.text({ type: '*/*', limit: '20mb' }), async (req, res) => {
+    try {
+      const result = await save(String(req.body ?? ''));
+      if ('error' in result) return res.status(400).json(result);
+      console.log(`Cart import: ${result.newLines} new line(s), ${result.alreadyHad} already held, ${result.skipped} skipped.`);
+      res.json(result);
+    } catch (e) {
+      console.error('Cart import failed:', e instanceof Error ? e.message : e);
+      res.status(500).json({ error: 'Could not save the carts. Try again.' });
+    }
   });
   return router;
 }

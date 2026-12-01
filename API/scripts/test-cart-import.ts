@@ -72,6 +72,21 @@ async function main() {
     const bad = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'text/csv', 'X-Cart-Import-Key': KEY }, body: 'not,a,cart\n1,2,3' });
     ok('wrong file: 400', bad.status === 400, String(bad.status));
 
+    // A wrong key is refused before the body is read, even for a big file.
+    const bigBad = await fetch(base, { method: 'POST', headers: { Origin: CIN7_ORIGIN, 'Content-Type': 'text/csv', 'X-Cart-Import-Key': 'nope' }, body: 'x'.repeat(25 * 1024 * 1024) });
+    ok('wrong key with a 25 MB body: 401, not 413', bigBad.status === 401, String(bigBad.status));
+    ok('nothing saved by the big wrong-key post', saved === 1);
+
+    // A save that fails answers 500 instead of leaving the request hanging.
+    const app3 = express();
+    app3.use('/cart-import', createCartImportRouter({ key: () => KEY, save: async () => { throw new Error('database down'); } }));
+    const s3 = app3.listen(0);
+    const origErr = console.error; console.error = () => {};
+    const r3 = await fetch(`http://127.0.0.1:${(s3.address() as AddressInfo).port}/cart-import`, { method: 'POST', headers: { 'X-Cart-Import-Key': KEY }, body: CSV, signal: AbortSignal.timeout(5000) }).catch(() => null);
+    console.error = origErr;
+    ok('save throws: 500 with a plain message', r3?.status === 500 && /Try again/.test((await r3.json()).error), String(r3?.status));
+    s3.close();
+
     // With no key set on the API, the route says so rather than accepting anything.
     const app2 = express();
     app2.use('/cart-import', createCartImportRouter({ key: () => undefined, save: async () => ({ error: 'should not run' }) }));
