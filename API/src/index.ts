@@ -16,7 +16,8 @@ import { miscRouter } from './routes/misc';
 import { productsRouter } from './routes/products';
 import { sheetFeedRouter } from './routes/sheetFeed';
 import { ordersRouter } from './routes/orders';
-import { abandonedCartsRouter } from './routes/Abandonedcarts';
+import { abandonedCartsRouter, importCartsCsv } from './routes/Abandonedcarts';
+import { createCartImportRouter } from './routes/cartImport';
 import { creditRouter } from './routes/credit';
 import { conversionRouter } from './routes/conversion';
 import { marketingRouter } from './routes/marketing';
@@ -59,6 +60,7 @@ keepRunning();   // a mistake in one request is logged; it can no longer stop th
 
 const app = express();
 app.use(requestTiming());   // times every request: a Server-Timing header, a log line for slow ones, and the figures /speed shows
+app.use('/cart-import', createCartImportRouter({ save: importCartsCsv }));   // abandoned carts sent from Cin7's own page (its own CORS rule and secret header, no login): before the app-wide CORS rule
 // Restricts which origins can call this API — wide-open cors() would
 // let any website make authenticated requests using a stolen/leaked
 // token. Set ALLOWED_ORIGINS in .env as a comma-separated list once
