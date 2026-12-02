@@ -18,6 +18,22 @@ export function firstNames(contact: string | null | undefined): string[] {
   }
   return out;
 }
+/** Words that show a name is a business, not a person. Cin7's cart "Contact" is often the business name. */
+export const BUSINESS_WORDS = ['pty', 'ltd', 'limited', 'inc', 'llc', 'co', 'group', 'trust', 'holdings', 'store', 'stores', 'shop', 'boutique', 'gifts', 'toys', 'supplies', 'enterprises', 'trading', 'company', 'wholesale', 'investment', 'investments', 'australia'];
+const BUSINESS = new RegExp(`\\b(${BUSINESS_WORDS.join('|')})\\b`, 'i');
+export const looksLikeBusiness = (s: string | null | undefined): boolean => BUSINESS.test(String(s ?? ''));
+/** The person's name for a cart's email: the contact on the customer's account (found by the cart's email) first. The cart's own Contact is used only when there is no account contact and it does not look like a business. */
+export async function cartPersonName(email: string, cartContacts: string[]): Promise<string[]> {
+  const rows = await prisma.$queryRaw<{ contact_name: string | null }[]>`
+    select a.contact_name from crm.accounts a
+    where nullif(btrim(a.contact_name), '') is not null
+      and (lower(btrim(a.email)) = ${email}
+        or a.id in (select q.account_id from crm.quotes q where lower(btrim(q.order_email)) = ${email}))
+    order by (lower(btrim(a.email)) = ${email}) desc limit 1`;
+  const fromAccount = firstNames(rows[0]?.contact_name);
+  if (fromAccount.length) return fromAccount;
+  return [...new Set(cartContacts.filter(c => !looksLikeBusiness(c)).flatMap(firstNames))].slice(0, 4);
+}
 export const greeting = (names: string[]): string => `Hi ${names.length ? joinAnd(names) : 'there'},`;
 /** The abandoned cart email as the team first wrote it (the saved template replaces this once a manager changes it: see lib/salesTools.ts). */
 export function cartBody(names: string[], brands: string[]): string { return fill(DEFAULTS.abandoned_cart.body, { names, brands }).text; }
@@ -26,7 +42,7 @@ export type Template = { subject: string; body: string };
 export async function cartTemplate(cartKey: string): Promise<Template> {
   const [at, email] = [cartKey.split('|')[0] ?? '', (cartKey.split('|')[1] ?? '').toLowerCase()];
   const lines = await prisma.$queryRaw<{ contact: string; product_name: string }[]>`select contact, product_name from crm.abandoned_cart_lines where abandoned_at = ${at}::timestamp and lower(btrim(email)) = ${email}`;
-  const names = [...new Set(lines.flatMap(l => firstNames(l.contact)))].slice(0, 4);
+  const names = await cartPersonName(email, lines.map(l => l.contact));
   const found = lines.length ? await prisma.$queryRaw<{ brand: string | null }[]>`select distinct brand from crm.products where lower(name) = any(${lines.map(l => l.product_name.toLowerCase())}::text[]) and brand is not null and btrim(brand) <> '' order by brand` : [];
   const brands = found.map(f => String(f.brand).trim());
   try { const t = await renderBuiltIn('abandoned_cart', { names, brands }); return { subject: t.subject, body: t.body }; }   // the saved template, or today's wording
