@@ -13,7 +13,7 @@ import { sendRawMessage } from './gmail/alertSend';
 import { gmailSignature, replyHeaders, createDraftRaw, type SigResult, type ReplyHeaders } from './gmail/composeApi';
 import { bodyToHtml, bodyToText, buildMime, escapeHtml, htmlToText, sanitizeHtml, type Attachment } from './emailHtml';
 import { AttachError, forgetAttachments, loadAttachments } from './emailAttachments';
-import { cartTemplate, firstNames, orderTemplateSaved, type Template } from './emailTemplates';
+import { cartPersonName, cartTemplate, firstNames, orderTemplateSaved, type Template } from './emailTemplates';
 import * as tools from './salesTools';
 import type { Vars } from './salesToolsCore';
 import { canSeeAccount } from './territory';
@@ -322,7 +322,7 @@ async function varsFor(t: Resolved): Promise<Vars & { hasNumber: boolean }> {
   }
   const key = t.cartKey ?? '', [at, email] = [key.split('|')[0] ?? '', (key.split('|')[1] ?? '').toLowerCase()];
   const lines = await prisma.$queryRaw<{ contact: string; product_name: string }[]>`select contact, product_name from crm.abandoned_cart_lines where abandoned_at = ${at}::timestamp and lower(btrim(email)) = ${email}`;
-  const names = [...new Set(lines.flatMap(l => firstNames(l.contact)))].slice(0, 4);
+  const names = await cartPersonName(email, lines.map(l => l.contact));
   const found = lines.length ? await prisma.$queryRaw<{ brand: string | null }[]>`select distinct brand from crm.products where lower(name) = any(${lines.map(l => l.product_name.toLowerCase())}::text[]) and brand is not null and btrim(brand) <> ''` : [];
   return { names, number: null, brands: found.map(f => String(f.brand).trim()), hasNumber: false };
 }

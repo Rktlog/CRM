@@ -3,7 +3,10 @@ import { prisma } from '../prisma';
 import { EMAIL_OK } from './audience';
 import { getSettings, MarketingSettings } from './settings';
 import { drainQueue, queueDueCampaigns } from './sender';
+import { BUSINESS_WORDS } from '../emailTemplates';
 import { ensureStarters } from './starters';
+// Postgres word-boundary version of the business-name test (a cart's Contact from Cin7 is often the business, not the person).
+const BUSINESS_SQL = `\\y(${BUSINESS_WORDS.join('|')})\\y`;
 
 // The automatic emails. Each one looks at your orders and carts, finds who should get an email now,
 // and queues it. They never send until switched on AND the email service is connected. "Preview" shows
@@ -84,7 +87,7 @@ function baseQuery(key: AutoKey, delay: number): Prisma.Sql {
                  jsonb_agg(jsonb_build_object('name', product_name, 'qty', quantity, 'price', total) order by product_name) as items
           from crm.abandoned_cart_lines where contact !~* '[[:<:]]test[[:>:]]' group by abandoned_at, lower(email))
         select 'cart:' || to_char(c.abandoned_at, 'YYYYMMDDHH24MISS') || ':' || c.email as entity, c.email as email, a.id as account_id, a.name as account_name,
-               coalesce(c.contact, a.contact_name) as contact_name, null::text as number, null::text as invoice_number, c.total as amount, null::float as amount_due, c.abandoned_at as event_at,
+               coalesce(nullif(btrim(a.contact_name), ''), case when c.contact ~* ${BUSINESS_SQL} then null else c.contact end) as contact_name, null::text as number, null::text as invoice_number, c.total as amount, null::float as amount_due, c.abandoned_at as event_at,
                null::text as due_date, null::text as carrier, null::text as tracking_number, null::text as tracking_url, c.total as cart_total, c.items as items
         from carts c
         left join crm.marketing_contacts k on lower(k.email) = c.email

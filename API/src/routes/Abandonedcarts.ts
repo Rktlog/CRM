@@ -3,6 +3,7 @@ import { prisma } from '../lib/prisma';
 import { assignedRegions, hiddenAccountIds } from '../lib/territory';
 import { applyLogEffects } from '../lib/activityLog';
 import { cartLinesFromCsv } from '../lib/cartCsv';
+import { looksLikeBusiness } from '../lib/emailTemplates';
 export { parseCsv, melbourneToUtc, cartLinesFromCsv } from '../lib/cartCsv';
 
 // DEAR statuses of a quote that is not yet an order, and of an order that no longer stands.
@@ -69,7 +70,7 @@ export async function loadCarts(rep: { id: string; role: string }, days: string)
 
   // ---- Match accounts: by email (account or past order), then by name ----
   const [accounts, orderEmails, products] = await Promise.all([
-    prisma.account.findMany({ select: { id: true, name: true, email: true, phone: true, region: true, repId: true, rep: { select: { name: true } } } }),
+    prisma.account.findMany({ select: { id: true, name: true, contactName: true, email: true, phone: true, region: true, repId: true, rep: { select: { name: true } } } }),
     prisma.quote.findMany({
       where: { orderEmail: { not: null } },
       select: { orderEmail: true, accountId: true },
@@ -165,8 +166,10 @@ export async function loadCarts(rep: { id: string; role: string }, days: string)
       id: `${c.abandonedAt.toISOString()}|${c.email}`,
       abandonedAt: c.abandonedAt,
       contact: c.contact,
+      // The person to speak to: the contact on the account, else the cart's own Contact when it is a person's name and not the business.
+      person: c.account?.contactName?.trim() || (looksLikeBusiness(c.contact) || normalize(c.contact) === normalize(c.account?.name ?? '') ? null : c.contact.trim() || null),
       email: c.email,
-      account: c.account ? { id: c.account.id, name: c.account.name, rep: c.account.rep?.name ?? null, region: c.account.region ?? null, phone: phoneFor(c.account) } : null,   // region is the customer's state
+      account: c.account ? { id: c.account.id, name: c.account.name, contactName: c.account.contactName?.trim() || null, rep: c.account.rep?.name ?? null, region: c.account.region ?? null, phone: phoneFor(c.account) } : null,   // region is the customer's state
       itemCount: items.length,
       units: items.reduce((s, i) => s + i.quantity, 0),
       value: Math.round(items.reduce((s, i) => s + i.total, 0) * 100) / 100,

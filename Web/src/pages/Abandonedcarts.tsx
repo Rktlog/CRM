@@ -14,6 +14,7 @@ type Cart = {
   id: string;
   abandonedAt: string;
   contact: string;
+  person: string | null;   // the person's name (from the account), when we have one
   email: string;
   account: { id: string; name: string; rep: string | null; region: string | null; phone: string | null } | null;   // region: the customer's state
   itemCount: number;
@@ -155,6 +156,7 @@ export default function AbandonedCarts() {
                   <div>{fmtDateWithYear(c.abandonedAt)}</div>
                   <div>
                     <div className="acct-name">{c.account?.name ?? c.contact}</div>
+                    {c.person && <div className="acct-region">{c.person}</div>}
                     <div className="acct-region">
                       {c.account ? (c.account.rep ? `Rep: ${c.account.rep}` : c.email) : `${c.email}, not in the CRM`}
                     </div>
@@ -291,6 +293,7 @@ function CartDetail({ cart: c, logsAvailable, onLogs }: { cart: Cart; logsAvaila
           {c.account
             ? <Link to={`/accounts/${c.account.id}`} className="acct-name order-link">{c.account.name}</Link>
             : <div className="acct-name">{c.contact}</div>}
+          {c.person && <div className="pd-sub">{c.person}</div>}
           <div className="pd-sub"><a href={`mailto:${c.email}`} className="order-link">{c.email}</a></div>
           {c.account?.phone && <div className="pd-sub"><a href={`tel:${c.account.phone.replace(/[^\d+]/g, '')}`} className="order-link">{c.account.phone}</a></div>}
           <div className="pd-sub">Abandoned {when(c.abandonedAt)}</div>
