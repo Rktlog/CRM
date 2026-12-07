@@ -39,4 +39,14 @@ ok('a live order is not affected', () => {
     invoices: [inv('INVC1', '2026-01-02T00:00:00', 100)], creditNotes: [] };
   assert.deepEqual(months(asSales(live)), { '2026-01': 100 });
 });
+ok('a live order with an invoice number but no issued invoice counts nothing', () => {
+  const notIssued = { source: 'cin7', number: 'SQ2', paid: false, amount: 110, sentAt: new Date('2026-01-01T00:00:00Z'), invoiceDate: new Date('2026-01-05T00:00:00Z'),
+    fulfillmentStatus: 'ORDERED', goodsTotal: 100, taxTotal: 10, invoices: [], creditNotes: [] };
+  assert.deepEqual(asSales(notIssued), []);
+});
+ok('a live order with no issued invoice still takes off its credit note', () => {
+  const credited = { source: 'cin7', number: 'SQ3', paid: false, amount: 110, sentAt: new Date('2026-01-01T00:00:00Z'), invoiceDate: new Date('2026-01-05T00:00:00Z'),
+    fulfillmentStatus: 'ORDERED', goodsTotal: 100, taxTotal: 10, invoices: [], creditNotes: [{ number: 'CR1', date: '2026-01-09T00:00:00', goods: 20, status: 'AUTHORISED' }] };
+  assert.deepEqual(months(asSales(credited)), { '2026-01': -20 });
+});
 console.log(`${n} checks passed`);

@@ -40,7 +40,8 @@ export function asSales<T extends SaleSource>(q: T): SaleRow<T>[] {
       invoiceNumber: c.number ? String(c.number) : undefined,
       isCredit: true,
     }));
-  if (!invs.length) return [...(q.invoiceDate ? [{ ...q, amount: orderGoods, sentAt: q.invoiceDate } as SaleRow<T>] : []), ...credits];
+  // No issued invoice yet: DEAR hands out the invoice number and date when an order is authorised, before the invoice is issued.
+  if (!invs.length) return credits;
   const invTotal = invs.reduce((s: number, i: any) => s + (Number(i.total) || 0), 0);
   const invoiceRows: SaleRow<T>[] = invs.map((i: any) => ({
     ...q,
