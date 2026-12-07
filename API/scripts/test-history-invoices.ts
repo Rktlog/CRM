@@ -45,4 +45,14 @@ ok('an old order with no invoice list counts its goods to the cent, not the whol
 ok('an old order with no goods total still counts its amount', () => {
   assert.deepEqual(months(asSales({ ...base, amount: 149, goodsTotal: null, invoices: [] })), { '2025-02': 149 });
 });
+ok('a live order with an invoice number but no issued invoice counts nothing', () => {
+  const notIssued = { source: 'cin7', number: 'SQ2', paid: false, amount: 110, sentAt: new Date('2026-01-01T00:00:00Z'), invoiceDate: new Date('2026-01-05T00:00:00Z'),
+    fulfillmentStatus: 'ORDERED', goodsTotal: 100, taxTotal: 10, invoices: [], creditNotes: [] };
+  assert.deepEqual(asSales(notIssued), []);
+});
+ok('a live order with no issued invoice still takes off its credit note', () => {
+  const credited = { source: 'cin7', number: 'SQ3', paid: false, amount: 110, sentAt: new Date('2026-01-01T00:00:00Z'), invoiceDate: new Date('2026-01-05T00:00:00Z'),
+    fulfillmentStatus: 'ORDERED', goodsTotal: 100, taxTotal: 10, invoices: [], creditNotes: [{ number: 'CR1', date: '2026-01-09T00:00:00', goods: 20, status: 'AUTHORISED' }] };
+  assert.deepEqual(months(asSales(credited)), { '2026-01': -20 });
+});
 console.log(`${n} checks passed`);
