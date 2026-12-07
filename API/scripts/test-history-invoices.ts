@@ -39,4 +39,10 @@ ok('a live order is not affected', () => {
     invoices: [inv('INVC1', '2026-01-02T00:00:00', 100)], creditNotes: [] };
   assert.deepEqual(months(asSales(live)), { '2026-01': 100 });
 });
+ok('an old order with no invoice list counts its goods to the cent, not the whole-dollar amount', () => {
+  assert.deepEqual(months(asSales({ ...base, amount: 149, goodsTotal: 149.97, invoices: [] })), { '2025-02': 149.97 });
+});
+ok('an old order with no goods total still counts its amount', () => {
+  assert.deepEqual(months(asSales({ ...base, amount: 149, goodsTotal: null, invoices: [] })), { '2025-02': 149 });
+});
 console.log(`${n} checks passed`);
