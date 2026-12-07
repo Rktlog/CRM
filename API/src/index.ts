@@ -48,6 +48,7 @@ import { startGmailSchedule } from './sync/gmailJob';
 import { syncStatusRouter } from './routes/syncStatus'
 import { syncCronRouter } from './routes/syncCron';
 import { gzipJson } from './lib/gzipJson';
+import { clearListOnWrite } from './lib/accountListCache';
 import { requestTiming } from './lib/timing';
 import { speedRouter } from './routes/speed';
 import { prisma } from './lib/prisma';
@@ -59,6 +60,7 @@ assertEnvironmentIsSafe();   // a sandbox (APP_ENV=staging) refuses to start if 
 keepRunning();   // a mistake in one request is logged; it can no longer stop the whole API
 
 const app = express();
+app.use(clearListOnWrite());   // any change through this API clears the Accounts list's shared lookups (lib/accountListCache)
 app.use(requestTiming());   // times every request: a Server-Timing header, a log line for slow ones, and the figures /speed shows
 app.use('/cart-import', createCartImportRouter({ save: importCartsCsv }));   // abandoned carts sent from Cin7's own page (its own CORS rule and secret header, no login): before the app-wide CORS rule
 // Restricts which origins can call this API — wide-open cors() would
