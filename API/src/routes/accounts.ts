@@ -8,6 +8,7 @@ import { orderNoteSummary } from '../lib/orderNotes';
 import { stopwatch } from '../lib/timing';
 import { DAY, leadCounts, overdueList, dueList, statusOf } from '../lib/dashboardAccounts';
 import { councilsFor } from '../lib/council';
+import { listLookups, shapeAccount } from '../lib/accountListCache';
 import { mergeCheck, mergeAccounts, MergeError, COLD_LEAD_REASON } from '../lib/accountMerge';
 import type { Db } from '../lib/accountMerge';
 
@@ -74,9 +75,10 @@ accountsRouter.get('/', async (req, res) => {
   const sw = stopwatch('account list');
   const showArchived = req.query.archived === 'true';
   const region = req.query.region as string | undefined;
-  // Which accounts have an order from the old spreadsheet import. It used to be a nested lookup on every account (a second query after the accounts, with
-  // a list of every account id in it); it does not depend on the accounts, so it is asked for at the same time as them.
-  const historyP = prisma.$queryRaw<{ account_id: string }[]>`select distinct account_id::text as account_id from crm.quotes where source = 'rhino-history'`;
+  // The lookups (status, former names, councils, old-order flag, rep names) are the same for everyone and come from memory when fresh
+  // (lib/accountListCache). They are started now so a miss runs at the same time as the territory check and the accounts.
+  const lookupsP = listLookups();
+  lookupsP.catch(() => {});   // handled below; stops a failure here being reported twice while the accounts are still loading
   const accountsP = prisma.account.findMany({
     where: {
       AND: [
@@ -95,33 +97,11 @@ accountsRouter.get('/', async (req, res) => {
         },
       ],
     },
-    include: {
-      rep: { select: { name: true } },
-    },
     orderBy: { updatedAt: 'desc' },
   });
-  const [accounts, historyRows] = await Promise.all([accountsP, historyP]);
-  const hasHistory = new Set(historyRows.map(r => r.account_id));
-  sw.lap('accounts (with their rep) and the history flag (together)');
-
-  // Flatten rep.name onto repName, matching the rest of the API's flat shape.
-  // Three independent lookups: run together, because one after another each costs a full trip to the database.
-  const accountIds = accounts.map(a => a.id);
-  const [statuses, aliases, councils] = await Promise.all([
-    statusFor(accountIds),
-    aliasesFor(accountIds),
-    councilsFor(accountIds),   // from the postcode in the address (council.sql)
-  ]);
-  sw.lap('status, former names and councils (together)');
-  const flattened = accounts.map(({ rep, ...a }) => ({
-    ...a,
-    council: councils.get(a.id)?.council ?? null,
-    postcode: councils.get(a.id)?.postcode ?? null,
-    repName: rep?.name ?? null,
-    hasHistoricalOrders: hasHistory.has(a.id),
-    formerNames: aliases.get(a.id) ?? [],
-    status: a.type === 'cold_lead' ? 'Cold lead' : (statuses.get(a.id) ?? 'Prospect'),   // the status view knows nothing about cold leads
-  }));
+  const [accounts, lookups] = await Promise.all([accountsP, lookupsP]);
+  sw.lap('accounts and the shared lookups (together)');
+  const flattened = accounts.map(a => shapeAccount(a, lookups));
   sw.lap('building the answer');
   res.json(flattened);
 });
