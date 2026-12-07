@@ -23,7 +23,8 @@ export function asSales<T extends SaleSource>(q: T): SaleRow<T>[] {
   // (the old-dear-history load). Then it counts invoice by invoice, in each invoice's own month, like every other order.
   const hasInvoiceList = (Array.isArray(q.invoices) ? q.invoices : [])
     .some((i: any) => i?.date && String(i.status ?? '').toUpperCase() !== 'VOIDED');
-  if (isHistoryOrder(q) && !hasInvoiceList) return q.paid ? [q] : [];
+  // goodsTotal keeps the cents; the history load stored amount as whole dollars.
+  if (isHistoryOrder(q) && !hasInvoiceList) return q.paid ? [{ ...q, amount: q.goodsTotal ?? q.amount }] : [];
   const status = (q.fulfillmentStatus ?? '').toUpperCase();
   if (NOT_A_SALE.includes(status)) return [];
   const orderGoods = q.goodsTotal ?? q.amount - (q.taxTotal ?? 0);
