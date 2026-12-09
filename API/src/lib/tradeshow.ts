@@ -114,7 +114,7 @@ export async function searchProducts(q: unknown, showId?: unknown): Promise<Prod
   const ctx = await showContext(showId), hid = ctx.hid;   // brands and SKUs hidden from trade shows (all shows, and this show's own list), kept for 30 seconds
   const rows = await prisma.$queryRaw<{ sku: string }[]>`
     select sku from crm.products
-    where (barcode = ${term} or not exists (select 1 from unnest(${words}::text[]) w where not (sku ilike w or name ilike w or brand ilike w))) and coalesce(status, '') not in ('Deprecated') and coalesce(lifecycle, '') <> 'discontinued'
+    where (barcode = ${term} or not exists (select 1 from unnest(${words}::text[]) w where not (coalesce(sku, '') ilike w or coalesce(name, '') ilike w or coalesce(brand, '') ilike w))) and coalesce(status, '') not in ('Deprecated') and coalesce(lifecycle, '') <> 'discontinued'
       and coalesce(lower(brand), '') <> all(${hid.brandsLower}::text[]) and upper(sku) <> all(${ctx.skusHidden}::text[])
     order by (upper(sku) = upper(${term}) or barcode = ${term}) desc, (sku ilike ${term + '%'}) desc, name limit 25`;
   const facts = await guard(() => stockFacts(rows.map(r => r.sku)));
@@ -140,7 +140,7 @@ export async function productRange(brandIn: unknown, showId?: unknown, qIn?: unk
     brand || q || standView ? prisma.$queryRaw<{ sku: string }[]>`select sku from crm.products where coalesce(status, '') not in ('Deprecated') and coalesce(lifecycle, '') <> 'discontinued'
       and coalesce(lower(brand), '') <> all(${hid.brandsLower}::text[]) and upper(sku) <> all(${ctx.skusHidden}::text[])
       and (${!standView} or upper(sku) = any(${[...ctx.standSkus]}::text[]))
-      and (${brand} = '' or lower(brand) = lower(${brand})) and not exists (select 1 from unnest(${words}::text[]) w where not (name ilike w or sku ilike w or brand ilike w))
+      and (${brand} = '' or lower(brand) = lower(${brand})) and not exists (select 1 from unnest(${words}::text[]) w where not (coalesce(name, '') ilike w or coalesce(sku, '') ilike w or coalesce(brand, '') ilike w))
       order by name, sku limit ${RANGE_PAGE + 1} offset ${offset}` : Promise.resolve([] as { sku: string }[]),
   ]);
   const more = rows.length > RANGE_PAGE, page = rows.slice(0, RANGE_PAGE);
