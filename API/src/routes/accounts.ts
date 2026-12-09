@@ -422,11 +422,11 @@ accountsRouter.patch('/:id/region', async (req, res) => {
 //             suppression list so no campaign or automation reaches them. Their orders still sync from DEAR. Changing the type back lifts it.
 // The customer sync only looks at accounts that are customers, so this is what starts or stops it for one account.
 accountsRouter.patch('/:id/type', async (req, res) => {
-  if (req.rep!.role !== 'manager') return res.status(403).json({ error: 'Only a manager can change an account\'s type' });
   const raw = req.body?.type, type = typeof raw === 'string' ? raw.toLowerCase() : '';
   if (type !== 'customer' && type !== 'lead' && type !== 'prospect' && type !== 'cold_lead') return res.status(400).json({ error: 'Type must be customer, lead, prospect or cold_lead' });
   const account = await prisma.account.findUnique({ where: { id: req.params.id } });
   if (!account) return res.status(404).json({ error: 'Account not found' });
+  if (!(await canSeeAccount(req.rep!, account))) return res.status(403).json({ error: 'This account is outside your states' });   // reps change the type of their own accounts only
   if (account.type === type) return res.json(account);
   // Going to or from Cold lead also switches marketing off or on for every address this account has (its own and any marketing contact linked to it).
   // Done in the same transaction as the type change, so a cold lead can never end up changed but still emailable.
@@ -505,16 +505,25 @@ accountsRouter.patch('/:id/archive', async (req, res) => {
   res.json(await prisma.account.findUnique({ where: { id: account.id } }));
 });
 
-// ---- Managers: merge a duplicate account into this one ----
+// ---- Merge a duplicate account into this one (managers and reps) ----
 // A lead is often taken under the name the customer gave, and DEAR later sets them up under their trading name, so the CRM ends up with two accounts
-// for one business. On the account to KEEP, a manager picks the duplicate: everything that points at it (logs, tasks, orders, emails, comments,
+// for one business. On the account to KEEP, a manager or rep picks the duplicate: everything that points at it (logs, tasks, orders, emails, comments,
 // credit reservations, marketing contacts and anything added later) moves here, its name is kept as a former name, and it is deleted. All in one
 // transaction. lib/accountMerge.ts has the rules; account-merges.sql creates the two small tables it needs.
 const dbOf = (c: any): Db => ({ query: (s, p = []) => c.$queryRawUnsafe(s, ...p), exec: (s, p = []) => c.$executeRawUnsafe(s, ...p) });
 
+// Merging is open to reps as well as managers, but only for accounts the rep can see: the account to keep and the duplicate must both be in the rep's states.
+async function canSeeBoth(req: any, res: any, keepId: string, fromId: string): Promise<boolean> {
+  if (req.rep!.role === 'manager') return true;
+  if (!UUID.test(fromId)) { res.status(400).json({ error: 'Pick the account to merge in' }); return false; }
+  const rows = await prisma.account.findMany({ where: { id: { in: [keepId, fromId] } }, select: { id: true, region: true } });
+  for (const r of rows) if (!(await canSeeAccount(req.rep!, r))) { res.status(403).json({ error: 'Both accounts must be in your states' }); return false; }
+  return true;
+}
+
 // What a merge would do (counts, what the account becomes, warnings), for the confirmation window. Changes nothing.
 accountsRouter.get('/:id/merge-check', async (req, res) => {
-  if (!managerOnly(req, res, 'merge accounts')) return;
+  if (!(await canSeeBoth(req, res, req.params.id, String(req.query.from ?? '')))) return;
   try {
     res.json(await mergeCheck(dbOf(prisma), req.params.id, String(req.query.from ?? '')));
   } catch (e) {
@@ -524,7 +533,7 @@ accountsRouter.get('/:id/merge-check', async (req, res) => {
 });
 
 accountsRouter.post('/:id/merge', async (req, res) => {
-  if (!managerOnly(req, res, 'merge accounts')) return;
+  if (!(await canSeeBoth(req, res, req.params.id, String(req.body?.fromId ?? '')))) return;
   try {
     const result = await prisma.$transaction(tx => mergeAccounts(dbOf(tx), req.params.id, String(req.body?.fromId ?? ''), req.rep!.id), { timeout: 60000, maxWait: 10000 });
     res.json({ ok: true, ...result });

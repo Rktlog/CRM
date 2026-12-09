@@ -717,9 +717,7 @@ function TypeRow({ account, onSaved }: { account: { id: string; type: AccountKin
       {!editing ? (
         <span>
           {TYPE_LABEL[account.type] ?? account.type}
-          {me?.role === 'manager' && (
-            <>{' '}<button className="link-btn" onClick={() => { setValue(account.type); setError(null); setEditing(true); }}>Change</button></>
-          )}
+          {' '}<button className="link-btn" onClick={() => { setValue(account.type); setError(null); setEditing(true); }}>Change</button>
         </span>
       ) : (
         <span style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -748,7 +746,7 @@ function TypeRow({ account, onSaved }: { account: { id: string; type: AccountKin
   );
 }
 
-// Managers: archive an account, or delete it. An account with orders cannot be deleted (its orders count in the sales figures): the check
+// Archive an account or delete it (managers only), and merge a duplicate into it (managers and reps). An account with orders cannot be deleted (its orders count in the sales figures): the check
 // says so and offers to archive it instead. Deleting asks you to type the account's name.
 type DeleteCheck = { name: string; linkedToDear: boolean; canDelete: boolean; reason: string | null; orders: number; logs: number; tasks: number; emails: number };
 function AccountAdmin({ account, onChanged, onMerged }: { account: { id: string; name: string; archived: boolean }; onChanged: (a: any) => void; onMerged: () => void }) {
@@ -760,7 +758,7 @@ function AccountAdmin({ account, onChanged, onMerged }: { account: { id: string;
   const [busy, setBusy] = useState<'archive' | 'delete' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mergeOpen, setMergeOpen] = useState(false);
-  if (me?.role !== 'manager') return null;
+  const isManager = me?.role === 'manager';   // reps can merge a duplicate into the account; archive and delete stay with managers
 
   async function archive(archived: boolean) {
     setBusy('archive'); setError(null);
@@ -786,16 +784,21 @@ function AccountAdmin({ account, onChanged, onMerged }: { account: { id: string;
       <span className="k">Manage</span>
       <span style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <span>
-          {account.archived
-            ? <button className="link-btn" disabled={!!busy} onClick={() => archive(false)}>{busy === 'archive' ? 'Restoring…' : 'Restore account'}</button>
-            : <button className="link-btn" disabled={!!busy} onClick={() => archive(true)}>{busy === 'archive' ? 'Archiving…' : 'Archive account'}</button>}
-          {' · '}
+          {isManager && (
+            <>
+              {account.archived
+                ? <button className="link-btn" disabled={!!busy} onClick={() => archive(false)}>{busy === 'archive' ? 'Restoring…' : 'Restore account'}</button>
+                : <button className="link-btn" disabled={!!busy} onClick={() => archive(true)}>{busy === 'archive' ? 'Archiving…' : 'Archive account'}</button>}
+              {' · '}
+            </>
+          )}
           <button className="link-btn" disabled={!!busy} onClick={() => setMergeOpen(o => !o)}>Merge another account into this one…</button>
-          {' · '}
-          <button className="link-btn" style={{ color: 'var(--rust)' }} disabled={!!busy} onClick={startDelete}>Delete account…</button>
+          {isManager && (
+            <>{' · '}<button className="link-btn" style={{ color: 'var(--rust)' }} disabled={!!busy} onClick={startDelete}>Delete account…</button></>
+          )}
         </span>
-        {account.archived && <span className="acct-region">Archived: hidden from the lists and reports. Its orders still count.</span>}
-        {open && (
+        {isManager && account.archived && <span className="acct-region">Archived: hidden from the lists and reports. Its orders still count.</span>}
+        {isManager && open && (
           <span role="alertdialog" aria-label="Delete this account" style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 12px', background: 'var(--paper)', border: '1px solid var(--line)', borderRadius: 6, maxWidth: 380 }}>
             {!check && !error && <span className="acct-region">Checking what deleting would remove…</span>}
             {check && !check.canDelete && (
