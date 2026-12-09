@@ -23,7 +23,7 @@ export type Rep = { id: string; role: string };
 export const DATASETS: Record<DatasetKey, { label: string; blurb: string; filters: (keyof Filters)[]; columns: Col[] }> = {
   sales: {
     label: 'Order lines',
-    blurb: 'Every product line on every order, by order date. Old (Q) orders from before July 2025 are included for the assistant (Order type shows Old or Live). Sales Data counts invoices, so its totals can differ.',
+    blurb: 'Every product line on every order, by order date. Old (Q) orders from before July 2025 are included for the assistant (Order type shows Old or Live). Sales Data counts invoices, so its totals can differ: for sales totals use the Assistant data set sales_invoiced, which matches Sales Data.',
     filters: ['from', 'to', 'brands', 'states', 'categories', 'realOrdersOnly', 'includeOldOrders'],
     columns: [
       { key: 'orderDate', label: 'Order date', type: 'date', dim: true },
