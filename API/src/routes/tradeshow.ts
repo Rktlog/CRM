@@ -10,7 +10,6 @@ import * as hid from '../lib/tsHidden';
 //   GET    /tradeshow/products?q=                products with wholesale price, stock free to sell, what is coming
 //   GET    /tradeshow/products/by-barcode?code=  the one product with that barcode (a camera scan), or null
 //   GET    /tradeshow/products/variants?sku=&showId=   the same item in its other colours (read from the names), with stock and whether the brand is on the stand
-//   GET    /tradeshow/shows/:id/stand            PUT { brands: [] } (managers)   the brands that are physically at the show
 //   GET    /tradeshow/shows/:id/lists            how many SKUs are on the stand / hidden for the show
 //   POST   /tradeshow/shows/:id/lists/:kind/check   { file }     reads a sheet, saves nothing      PUT .../lists/:kind { skus, mode: 'replace' | 'add' }   GET .../lists/:kind/download   (managers; kind = stand | hidden)
 //   GET    /tradeshow/customers?q=               existing customers
@@ -58,10 +57,8 @@ tradeshowRouter.delete('/shows/:id', h('delete show', async (req, res) => { awai
 tradeshowRouter.get('/products', h('products', async (req, res) => res.json({ products: await ts.searchProducts(req.query.q, req.query.showId) })));
 tradeshowRouter.get('/hidden', h('hidden products', async (_req, res) => res.json(await hid.hiddenSettings())));
 tradeshowRouter.put('/hidden', h('save hidden products', async (req, res) => { await hid.saveHidden(rep(req), req.body); res.json(await hid.hiddenSettings()); }));
-tradeshowRouter.get('/products/range', h('range', async (req, res) => res.json(await ts.productRange(req.query.brand, req.query.showId, req.query.q))));
+tradeshowRouter.get('/products/range', h('range', async (req, res) => res.json(await ts.productRange(req.query.brand, req.query.showId, req.query.q, req.query.offset))));
 tradeshowRouter.get('/products/variants', h('colours', async (req, res) => res.json(await ts.productVariants(req.query.sku, req.query.showId))));
-tradeshowRouter.get('/shows/:id/stand', h('stand', async (req, res) => res.json(await ts.getStand(req.params.id))));
-tradeshowRouter.put('/shows/:id/stand', h('save stand', async (req, res) => { await ts.saveStand(rep(req), req.params.id, req.body?.brands); res.json(await ts.getStand(req.params.id)); }));
 tradeshowRouter.get('/shows/:id/lists', h('lists', async (req, res) => res.json(await ts.showListInfo(req.params.id))));
 tradeshowRouter.post('/shows/:id/lists/:kind/check', big, h('check list', async (req, res) => res.json(await ts.checkShowList(rep(req), req.params.id, req.params.kind, parse(req)))));
 tradeshowRouter.put('/shows/:id/lists/:kind', big, h('save list', async (req, res) => res.json(await ts.saveShowList(rep(req), req.params.id, req.params.kind, parse(req)))));

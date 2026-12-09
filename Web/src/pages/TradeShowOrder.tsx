@@ -171,7 +171,7 @@ export default function TradeShowOrder() {
             <input style={{ ...field, flex: 1, minWidth: 0, fontSize: 16 }} placeholder="Add a product: SKU, name, barcode or brand" value={q} onChange={e => setQ(e.target.value)} />
             <button type="button" className="btn secondary" onClick={() => setShowRange(true)}>Show range</button>
           </div>
-          {showRange && <ShowRange showId={o.show.id} initialBrand={(lines[lines.length - 1]?.brand) ?? ''} onAdd={add} onClose={() => setShowRange(false)} />}
+          {showRange && <ShowRange showId={o.show.id} onAdd={add} onClose={() => setShowRange(false)} />}
           {big && <PicLightbox p={big} onClose={() => setBig(null)} onAdd={() => add(big)} />}
           {variants && variants.others.length > 0 && !q.trim() && (
             <div style={{ maxWidth: 640, marginTop: 8, padding: '8px 10px', border: '1px dashed var(--line)', borderRadius: 6 }}>

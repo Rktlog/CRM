@@ -14,13 +14,16 @@ const throws = async (f: () => unknown): Promise<{ msg: string; status?: number 
 // A small stand-in for Prisma that runs the same SQL on the local database. Like Prisma, a query runs when it is awaited, so $transaction keeps its order.
 const { Pool } = require('pg');
 const pool = new Pool({ connectionString: url });
+const LAG = Number(process.env.LATENCY_MS ?? 0);   // pretend every database trip takes this long (the live one takes 160 to 245 ms)
+let trips = 0;
+const lag = async () => { trips++; if (LAG) await new Promise(r => setTimeout(r, LAG)); };
 const lazy = (run: () => Promise<any>) => ({ run, then: (a: any, b: any) => run().then(a, b), catch: (b: any) => run().catch(b), finally: (f: any) => run().finally(f) });
 const tpl = (s: TemplateStringsArray, v: unknown[]) => ({ text: s.reduce((t, p, i) => t + '$' + i + p), values: v });
 const fake = {
-  $queryRaw: (s: TemplateStringsArray, ...v: unknown[]) => lazy(async () => { const q = tpl(s, v); return (await pool.query(q.text, q.values)).rows; }),
-  $executeRaw: (s: TemplateStringsArray, ...v: unknown[]) => lazy(async () => { const q = tpl(s, v); return (await pool.query(q.text, q.values)).rowCount; }),
-  $queryRawUnsafe: (sql: string, ...v: unknown[]) => lazy(async () => (await pool.query(sql, v)).rows),
-  $executeRawUnsafe: (sql: string, ...v: unknown[]) => lazy(async () => (await pool.query(sql, v)).rowCount),
+  $queryRaw: (s: TemplateStringsArray, ...v: unknown[]) => lazy(async () => { const q = tpl(s, v); await lag(); return (await pool.query(q.text, q.values)).rows; }),
+  $executeRaw: (s: TemplateStringsArray, ...v: unknown[]) => lazy(async () => { const q = tpl(s, v); await lag(); return (await pool.query(q.text, q.values)).rowCount; }),
+  $queryRawUnsafe: (sql: string, ...v: unknown[]) => lazy(async () => { await lag(); return (await pool.query(sql, v)).rows; }),
+  $executeRawUnsafe: (sql: string, ...v: unknown[]) => lazy(async () => { await lag(); return (await pool.query(sql, v)).rowCount; }),
   $transaction: async (list: any[]) => { const out = []; const c = await pool.connect(); try { await c.query('begin'); for (const x of list) out.push(await x.run()); await c.query('commit'); } catch (e) { await c.query('rollback'); throw e; } finally { c.release(); } return out; },
 };
 const M = require('module'); const orig = M._load;
@@ -37,7 +40,6 @@ async function main() {
     create table crm.ts_shows (id uuid primary key, name text, ref_name text);
     create table crm.ts_orders (id uuid, number text, show_id uuid, account_id uuid, kind text, status text, order_date date, dear_quote_id uuid, reference text, dear_reference text);
     create table crm.ts_order_lines (order_id uuid, sku text, qty numeric);
-    create table crm.ts_show_stand (show_id uuid not null references crm.ts_shows (id) on delete cascade, brand text not null, primary key (show_id, brand));
     insert into crm.ts_shows values ('${S1}', 'Show One', 'ONE'), ('${S2}', 'Show Two', 'TWO');
     insert into crm.products (sku, name, brand, status, available) values
       ('A1', 'Pink Candle Set', 'Miffy', 'Active', 10), ('A2', 'Blue Candle Set', 'Miffy', 'Active', 5), ('B1', 'Wooden Bunny', 'Mrs Ertha', 'Active', 3), ('C1', 'Old Candle Set', 'Miffy', 'Deprecated', 1);`);
@@ -91,24 +93,46 @@ async function main() {
 
   console.log('--- what a rep sees');
   const search = async (q: string, show?: string) => (await T.searchProducts(q, show)).map(p => p.sku + (p.onStand === undefined ? '' : p.onStand ? '+' : '-')).sort().join();
-  // S1 hides A2 (saved above). S2 hides nothing. The old brand list says Miffy is on S2's stand.
-  await pool.query(`insert into crm.ts_show_stand (show_id, brand) values ('${S2}', 'Miffy')`);
-  ok('a SKU hidden for one show is gone from that show only (and a deprecated product is always gone)', (await search('candle', S1)) === 'A1-' && (await search('candle', S2)) === 'A1+,A2+' && (await search('candle')) === 'A1,A2', `${await search('candle', S1)} | ${await search('candle', S2)} | ${await search('candle')}`);
+  // S1 hides A2 (saved above). S2 hides nothing and has no stand list yet.
+  ok('a SKU hidden for one show is gone from that show only (and a deprecated product is always gone)', (await search('candle', S1)) === 'A1-' && (await search('candle', S2)) === 'A1-,A2-' && (await search('candle')) === 'A1,A2', `${await search('candle', S1)} | ${await search('candle', S2)} | ${await search('candle')}`);
+  const r0 = await T.productRange('', S2);
+  ok('with no stand list the Show range opens on nothing but the brand list', r0.products.length === 0 && r0.standCount === 0 && r0.brands.length === 2 && r0.more === false);
   const range1 = await T.productRange('Miffy', S1), range2 = await T.productRange('Miffy', S2);
-  ok('the Show range leaves out the hidden SKU for that show only', range1.products.map(p => p.sku).join() === 'A1' && range2.products.map(p => p.sku).sort().join() === 'A1,A2');
-  ok('with no SKU list, the old brand list still marks the brand (show two)', range2.standSkus.sort().join() === 'A1,A2' && range2.stand.join() === 'Miffy');
-  await T.saveShowList(mgr, S2, 'stand', { skus: ['A1'], mode: 'replace' });
-  const range2b = await T.productRange('Miffy', S2);
-  ok('once a SKU list exists it wins: only that SKU is on the stand, not the whole brand', range2b.standSkus.join() === 'A1' && (await search('candle', S2)) === 'A1+,A2-', `${range2b.standSkus} | ${await search('candle', S2)}`);
-  ok('the brands for the drop-down come from the stand SKUs', range2b.stand.join() === 'Miffy');
-  await T.saveShowList(mgr, S2, 'stand', { skus: ['B1'], mode: 'replace' });
-  const range2c = await T.productRange('', S2);
-  ok('a stand SKU in another brand puts that brand in the group, and the Miffy candles lose the label', range2c.stand.join() === 'Mrs Ertha' && (await search('candle', S2)) === 'A1-,A2-');
+  ok('a brand in the Show range leaves out the hidden SKU for that show only', range1.products.map(p => p.sku).join() === 'A1' && range2.products.map(p => p.sku).sort().join() === 'A1,A2');
+  await T.saveShowList(mgr, S2, 'stand', { skus: ['A1', 'B1'], mode: 'replace' });
+  const open2 = await T.productRange('', S2);
+  ok('with a stand list the Show range opens on exactly those products, all marked on the stand', open2.products.map(p => p.sku).join() === 'A1,B1' && open2.standSkus.sort().join() === 'A1,B1' && open2.standCount === 2, JSON.stringify([open2.products.map(p => p.sku), open2.standSkus, open2.standCount]));
+  const brand2 = await T.productRange('Miffy', S2);
+  ok('picking a brand shows the whole brand, and only the stand SKUs carry the label', brand2.products.map(p => p.sku).sort().join() === 'A1,A2' && brand2.standSkus.join() === 'A1' && (await search('candle', S2)) === 'A1+,A2-', `${brand2.standSkus} | ${await search('candle', S2)}`);
+  ok('a search looks through everything, not only the stand', (await T.productRange('', S2, 'bunny')).products.length === 1 && (await T.productRange('', S2, 'candle')).products.length === 2);
+  await T.saveShowList(mgr, S1, 'stand', { skus: ['A2', 'A1'], mode: 'replace' });
+  ok('a stand SKU that is hidden for the show does not appear on the stand view', (await T.productRange('', S1)).products.map(p => p.sku).join() === 'A1');
   const v1 = await T.productVariants('A1', S1), v2 = await T.productVariants('A1', S2);
   ok('other colours: the hidden one is left out for show one, offered (not on the stand) for show two', v1.others.length === 0 && v2.others.map(o => o.sku).join() === 'A2' && v2.others[0]!.onStand === false, JSON.stringify([v1.others.length, v2.others.map(o => [o.sku, o.onStand])]));
-  await T.saveShowList(mgr, S2, 'stand', { skus: ['A2'], mode: 'replace' });
+  await T.saveShowList(mgr, S2, 'stand', { skus: ['A2'], mode: 'add' });
   ok('other colours: a colour on the stand list is marked', (await T.productVariants('A1', S2)).others[0]?.onStand === true);
   await T.saveShowList(mgr, S1, 'hidden', { skus: [], mode: 'replace' });
-  ok('emptying the hidden list brings the product back at once', (await search('candle', S1)) === 'A1-,A2-');
+  ok('emptying the hidden list brings the product back at once', (await search('candle', S1)) === 'A1+,A2+');
+
+  console.log('--- the search box');
+  ok('words in any order find the product ("blue candle" finds Blue Candle Set; "set pink")', (await search('candle blue')) === 'A2' && (await search('set pink')) === 'A1');
+  ok('a SKU, part of a name, upper case and extra spaces all work', (await search('  A2  ')) === 'A2' && (await search('BUNNY')) === 'B1' && (await search('mrs ertha bunny')) === 'B1');
+  ok('every word must match: a word that is nowhere finds nothing', (await search('candle zebra')) === '');
+  ok('one letter is too short, and % and _ are not wildcards', (await search('c')) === '' && (await search('%%')) === '' && (await search('can_le')) === '');
+  const pageRows = Array.from({ length: 70 }, (_, i) => `('P${String(i).padStart(2, '0')}', 'Page Toy ${String(i).padStart(2, '0')}', 'Pager', 'Active', 1)`).join(',');
+  await pool.query(`insert into crm.products (sku, name, brand, status, available) values ${pageRows}`);
+  L.forgetShowLists();
+  const p1 = await T.productRange('Pager', S1), p2 = await T.productRange('Pager', S1, '', 60);
+  ok('a long brand comes in pages of 60: the first says there is more, the second finishes with the rest and no repeats', p1.products.length === 60 && p1.more === true && p2.products.length === 10 && p2.more === false && new Set([...p1.products, ...p2.products].map(p => p.sku)).size === 70);
+
+  // How long a rep waits (warm: the lists and hidden settings are already remembered). Only printed when LATENCY_MS is set.
+  if (LAG) {
+    await T.saveShowList(mgr, S2, 'stand', { skus: ['A1'], mode: 'replace' });
+    await search('candle', S2); await T.productRange('Miffy', S2);   // warm up
+    const time = async (n: string, f: () => Promise<unknown>) => { const t0 = Date.now(), k = trips; await f(); console.log(`TIME  ${n}: ${Date.now() - t0} ms, ${trips - k} database queries (each pretends to take ${LAG} ms)`); };
+    await time('search by name', () => search('candle', S2));
+    await time('show range, one brand', () => T.productRange('Miffy', S2));
+    await time('show range, brand list only', () => T.productRange('', S2));
+  }
 }
 main().then(() => { console.log(`\n${pass} passed, ${fail} failed`); return pool.end(); }).then(() => process.exit(fail ? 1 : 0)).catch(e => { console.error(e); process.exit(1); });
