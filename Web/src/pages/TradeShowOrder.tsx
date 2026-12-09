@@ -50,6 +50,8 @@ export default function TradeShowOrder() {
   const [pay, setPay] = useState<Pay>({ mode: 'later', method: 'bank', file: null });
   const payInit = useRef(false);   // the saved choice is read once; after that the page's own choice stands (saving the order reloads it)
   const [showRange, setShowRange] = useState(false);
+  const [stockOpen, setStockOpen] = useState<Set<string>>(new Set());   // the products in the search list whose stock the rep has opened
+  const showStock = (sku: string) => setStockOpen(cur => new Set(cur).add(sku));
   const [big, setBig] = useState<Product | null>(null);
   const linesRef = useRef<Line[]>([]);
   const [lastSku, setLastSku] = useState<string | null>(null);   // the product just added: its other colours are suggested
@@ -181,7 +183,7 @@ export default function TradeShowOrder() {
                   const offer = o.offers.find(x => x.active && x.kind === 'pct' && x.pct && ((v.brand && x.brands.some(b => b.toLowerCase() === v.brand!.toLowerCase())) || x.skus.some(k => k.toUpperCase() === v.sku.toUpperCase())));
                   return (
                     <button key={v.sku} type="button" className="btn secondary" disabled={v.price === null} onClick={() => add(v)} title={`${v.name} (${v.sku})`} style={{ textAlign: 'left', padding: '6px 10px' }}>
-                      <Thumb src={v.image} name={v.name} size={36} /> <b style={{ textTransform: 'capitalize' }}>{v.colour}</b> <span style={{ fontSize: 12.5 }}>{v.price === null ? 'no price' : $(v.price)} · <span style={{ color: v.free > 0 ? 'var(--teal)' : 'var(--rust)' }}>{Math.max(v.free, 0)} free</span></span>
+                      <Thumb src={v.image} name={v.name} size={36} /> <b style={{ textTransform: 'capitalize' }}>{v.colour}</b> <span style={{ fontSize: 12.5 }}>{v.price === null ? 'no price' : $(v.price)}</span>
                       {v.onStand && <span className="pill teal" style={{ marginLeft: 6 }}>On the stand</span>}
                       {offer && <div style={{ fontSize: 12, color: 'var(--teal)' }}>{offer.name}: {offer.pct}% off</div>}
                     </button>
@@ -196,7 +198,12 @@ export default function TradeShowOrder() {
                 <button key={p.sku} type="button" onClick={() => add(p)} disabled={p.price === null} style={{ display: 'flex', gap: 10, width: '100%', textAlign: 'left', padding: '8px 12px', border: 0, borderBottom: '1px solid var(--line)', background: 'none', font: 'inherit', cursor: 'pointer', alignItems: 'center' }}>
                   <Thumb src={p.image} name={p.name} size={48} onOpen={() => setBig(p)} />
                   <span style={{ flex: 1 }}><b>{p.name}</b>{p.onStand && <> <span className="pill teal">On the stand</span></>}<div className="acct-region" style={{ fontSize: 12.5 }}>{p.sku}{p.brand ? ` · ${p.brand}` : ''}{p.increment && p.increment > 1 ? ` · packs of ${p.increment}` : ''}</div></span>
-                  <span style={{ textAlign: 'right', fontSize: 13, whiteSpace: 'nowrap' }}>{p.price === null ? <span style={{ color: 'var(--rust)' }}>no wholesale price</span> : $(p.price)}<div style={{ color: p.free > 0 ? 'var(--teal)' : 'var(--rust)', fontSize: 12.5 }}>{stockText(p)}</div></span>
+                  <span style={{ textAlign: 'right', fontSize: 13, whiteSpace: 'nowrap' }}>{p.price === null ? <span style={{ color: 'var(--rust)' }}>no wholesale price</span> : $(p.price)}
+                    {/* stock is not on show: a small Stock link opens it for that one product (a span, because the row is a button) */}
+                    {stockOpen.has(p.sku)
+                      ? <div style={{ color: p.free > 0 ? 'var(--teal)' : 'var(--rust)', fontSize: 12.5 }}>{stockText(p)}</div>
+                      : <div><span role="button" tabIndex={0} className="acct-region" style={{ fontSize: 12.5, textDecoration: 'underline', cursor: 'pointer' }} onClick={e => { e.stopPropagation(); showStock(p.sku); }} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); showStock(p.sku); } }}>Stock</span></div>}
+                  </span>
                 </button>
               ))}
             </div>
