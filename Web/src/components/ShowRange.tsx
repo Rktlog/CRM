@@ -5,7 +5,7 @@ import { errMsg, type Product } from '../lib/tradeshow';
 import { Thumb, Facts } from './ProductPic';
 
 // "Show range": a catalogue of one brand's products with pictures, so a rep can show a customer what else there is and add what they pick to the order. The window stays open, so several can be added one after another.
-type Range = { brands: { brand: string; n: number }[]; stand: string[]; products: Product[] };
+type Range = { brands: { brand: string; n: number }[]; stand: string[]; standSkus: string[]; products: Product[] };
 
 export default function ShowRange({ showId, initialBrand, onAdd, onClose }: { showId: string | undefined; initialBrand: string; onAdd: (p: Product) => void; onClose: () => void }) {
   const [brand, setBrand] = useState(initialBrand);
@@ -26,7 +26,8 @@ export default function ShowRange({ showId, initialBrand, onAdd, onClose }: { sh
   useEffect(() => { const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key); }, [onClose]);
 
   const stand = new Set((data?.stand ?? []).map(b => b.toLowerCase()));
-  const onStand = (b: string | null) => !!b && stand.has(b.toLowerCase());
+  const standSkus = new Set((data?.standSkus ?? []).map(k => k.toUpperCase()));   // the products on this show's stand (the server works out SKU list or brand list)
+  const onStand = (p: Product) => standSkus.has(p.sku.toUpperCase());
   const add = (p: Product) => { onAdd(p); setAdded(a => ({ ...a, [p.sku]: (a[p.sku] ?? 0) + 1 })); };
   const brands = data?.brands ?? [];
   const mine = brands.filter(b => stand.has(b.brand.toLowerCase())), rest = brands.filter(b => !stand.has(b.brand.toLowerCase()));
@@ -37,7 +38,7 @@ export default function ShowRange({ showId, initialBrand, onAdd, onClose }: { sh
       <div style={{ fontSize: 13.5, lineHeight: 1.25 }}><b>{p.name}</b></div>
       <div className="acct-region" style={{ fontSize: 12 }}>{p.sku}{p.increment && p.increment > 1 ? ` · packs of ${p.increment}` : ''}</div>
       <Facts p={p} compact />
-      {onStand(p.brand) && <span className="pill teal" style={{ justifySelf: 'start' }}>On the stand</span>}
+      {onStand(p) && <span className="pill teal" style={{ justifySelf: 'start' }}>On the stand</span>}
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
         <button type="button" className="btn" style={{ padding: '4px 10px' }} disabled={p.price === null} onClick={() => add(p)}>Add</button>
         {added[p.sku] ? <span className="acct-region" style={{ fontSize: 12 }}>Added{added[p.sku]! > 1 ? ` ×${added[p.sku]}` : ''}</span> : null}

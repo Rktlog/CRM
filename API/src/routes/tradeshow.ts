@@ -11,6 +11,8 @@ import * as hid from '../lib/tsHidden';
 //   GET    /tradeshow/products/by-barcode?code=  the one product with that barcode (a camera scan), or null
 //   GET    /tradeshow/products/variants?sku=&showId=   the same item in its other colours (read from the names), with stock and whether the brand is on the stand
 //   GET    /tradeshow/shows/:id/stand            PUT { brands: [] } (managers)   the brands that are physically at the show
+//   GET    /tradeshow/shows/:id/lists            how many SKUs are on the stand / hidden for the show
+//   POST   /tradeshow/shows/:id/lists/:kind/check   { file }     reads a sheet, saves nothing      PUT .../lists/:kind { skus, mode: 'replace' | 'add' }   GET .../lists/:kind/download   (managers; kind = stand | hidden)
 //   GET    /tradeshow/customers?q=               existing customers
 //   POST   /tradeshow/orders                     { showId, kind, accountId | newCustomer }   starts an order (a draft)
 //   GET    /tradeshow/orders/:id                 PATCH /tradeshow/orders/:id (lines, discount, freight, card, reference...)
@@ -53,13 +55,25 @@ tradeshowRouter.get('/shows/:id/export', h('export', async (req, res) => {
 }));
 tradeshowRouter.patch('/shows/:id', h('save show', async (req, res) => res.json({ id: await ts.saveShow(rep(req), req.body, req.params.id) })));
 tradeshowRouter.delete('/shows/:id', h('delete show', async (req, res) => { await ts.deleteShow(rep(req), req.params.id); res.json({ ok: true }); }));
-tradeshowRouter.get('/products', h('products', async (req, res) => res.json({ products: await ts.searchProducts(req.query.q) })));
+tradeshowRouter.get('/products', h('products', async (req, res) => res.json({ products: await ts.searchProducts(req.query.q, req.query.showId) })));
 tradeshowRouter.get('/hidden', h('hidden products', async (_req, res) => res.json(await hid.hiddenSettings())));
 tradeshowRouter.put('/hidden', h('save hidden products', async (req, res) => { await hid.saveHidden(rep(req), req.body); res.json(await hid.hiddenSettings()); }));
 tradeshowRouter.get('/products/range', h('range', async (req, res) => res.json(await ts.productRange(req.query.brand, req.query.showId, req.query.q))));
 tradeshowRouter.get('/products/variants', h('colours', async (req, res) => res.json(await ts.productVariants(req.query.sku, req.query.showId))));
 tradeshowRouter.get('/shows/:id/stand', h('stand', async (req, res) => res.json(await ts.getStand(req.params.id))));
 tradeshowRouter.put('/shows/:id/stand', h('save stand', async (req, res) => { await ts.saveStand(rep(req), req.params.id, req.body?.brands); res.json(await ts.getStand(req.params.id)); }));
+tradeshowRouter.get('/shows/:id/lists', h('lists', async (req, res) => res.json(await ts.showListInfo(req.params.id))));
+tradeshowRouter.post('/shows/:id/lists/:kind/check', big, h('check list', async (req, res) => res.json(await ts.checkShowList(rep(req), req.params.id, req.params.kind, parse(req)))));
+tradeshowRouter.put('/shows/:id/lists/:kind', big, h('save list', async (req, res) => res.json(await ts.saveShowList(rep(req), req.params.id, req.params.kind, parse(req)))));
+tradeshowRouter.get('/shows/:id/lists/:kind/download', h('download list', async (req, res) => {
+  const x = await ts.showListRows(rep(req), req.params.id, req.params.kind);
+  const ws = XLSX.utils.json_to_sheet(x.rows.length ? x.rows.map(r => ({ SKU: r.sku, Name: r.name ?? '', Brand: r.brand ?? '' })) : [{ SKU: '', Name: '', Brand: '' }]);
+  ws['!cols'] = [{ wch: 18 }, { wch: 50 }, { wch: 22 }];
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'SKUs');
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${x.name}.xlsx"`);
+  res.send(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));
+}));
 tradeshowRouter.get('/customers', h('customers', async (req, res) => res.json({ customers: await ts.searchCustomers(req.query.q) })));
 tradeshowRouter.get('/reps', h('reps', async (_q, res) => res.json({ reps: await ts.repsList() })));
 
