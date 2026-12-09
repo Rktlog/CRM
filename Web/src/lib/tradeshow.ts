@@ -7,7 +7,6 @@ export type Incoming = { qty: number; date: string | null; po: string | null } |
 export type Product = { onStand?: boolean; sku: string; name: string; brand: string | null; price: number | null; retail?: number | null; increment: number | null; image: string | null; status: string | null; available: number; pending: number; free: number; incoming: Incoming; eta: string | null };
 /** The same item in another colour (the colour is read from the product names), and whether its brand is on the show's stand. */
 export type Variant = Product & { colour: string; onStand: boolean };
-export type Stand = { ready: boolean; brands: string[]; allBrands: string[] };
 export type Stock = { available: number; pending: number; free: number; canShip: number; backorder: number; incoming: Incoming; eta: string | null; note: string };
 export type Totals = { goods: number; linePct: number; offerDiscount: number; linePcts: number[]; discount: number; goodsAfter: number; freight: number; surcharge: number; surchargePct: number; exGst: number; gst: number; total: number; lineTotals: number[] };
 export type LogEntry = { id: string; kind: 'call' | 'email' | 'visit' | 'note' | 'system'; note: string; at: string; by: string | null };

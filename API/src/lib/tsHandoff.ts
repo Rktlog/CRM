@@ -29,7 +29,7 @@ export function parseProof(p: any): { name: string; mime: string; data: Buffer }
 }
 
 const seen = new Map<string, { at: number; ok: boolean }>();
-async function tableReady(name: 'crm.ts_handoffs' | 'crm.ts_show_stand'): Promise<boolean> {
+async function tableReady(name: 'crm.ts_handoffs'): Promise<boolean> {
   const c = seen.get(name);
   if (c && Date.now() - c.at < 60_000) return c.ok;
   let ok = false;
@@ -39,8 +39,6 @@ async function tableReady(name: 'crm.ts_handoffs' | 'crm.ts_show_stand'): Promis
 }
 /** Has sql/tradeshow-handoffs.sql been run? Asked at most once a minute. The payment step stays off until it has. */
 export const handoffReady = () => tableReady('crm.ts_handoffs');
-/** The same set-up step also makes the table for "range on the stand". */
-export const standReady = () => tableReady('crm.ts_show_stand');
 export const _forgetReady = () => seen.clear();
 
 const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
@@ -85,22 +83,4 @@ export async function setActioned(orderId: string, repId: string, done: boolean,
     ? await prisma.$executeRaw`update crm.ts_handoffs set actioned_at = now(), actioned_by = ${repId}::uuid, action_note = ${note} where order_id = ${orderId}::uuid`
     : await prisma.$executeRaw`update crm.ts_handoffs set actioned_at = null, actioned_by = null, action_note = null where order_id = ${orderId}::uuid`;
   return n > 0;
-}
-
-// ---------- range on the stand: the brands that are physically at a show ----------
-export async function getStandBrands(showId: string): Promise<string[]> {
-  if (!(await standReady())) return [];
-  const rows = await prisma.$queryRaw<{ brand: string }[]>`select brand from crm.ts_show_stand where show_id = ${showId}::uuid order by brand`;
-  return rows.map(r => r.brand);
-}
-/** Replaces the show's list in one go: the brands ticked now. */
-export async function putStandBrands(showId: string, brands: string[]) {
-  await prisma.$transaction([
-    prisma.$executeRaw`delete from crm.ts_show_stand where show_id = ${showId}::uuid`,
-    ...(brands.length ? [prisma.$executeRaw`insert into crm.ts_show_stand (show_id, brand) select ${showId}::uuid, b from unnest(${brands}::text[]) as b on conflict do nothing`] : []),
-  ]);
-}
-export async function allBrands(): Promise<string[]> {
-  const rows = await prisma.$queryRaw<{ brand: string }[]>`select distinct brand from crm.products where brand is not null and btrim(brand) <> '' and coalesce(status, '') not in ('Deprecated') order by brand`;
-  return rows.map(r => r.brand);
 }
