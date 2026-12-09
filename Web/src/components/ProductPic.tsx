@@ -7,9 +7,9 @@ import type { Product } from '../lib/tradeshow';
 export function Thumb({ src, name, size = 44, onOpen }: { src: string | null | undefined; name: string; size?: number | 'fill'; onOpen?: () => void }) {
   const [bad, setBad] = useState(false);
   const px = size === 'fill' ? 48 : size;
-  const box = { width: size === 'fill' ? '100%' : size, height: size === 'fill' ? '100%' : size, borderRadius: 6, border: '1px solid var(--line)', background: '#f3f3f1', flex: '0 0 auto', overflow: 'hidden', display: 'grid', placeItems: 'center', padding: 0, cursor: src && !bad && onOpen ? 'zoom-in' : 'default' } as const;
+  const box = { width: size === 'fill' ? '100%' : size, height: size === 'fill' ? '100%' : size, borderRadius: 6, border: '1px solid var(--line)', background: '#fff', flex: '0 0 auto', overflow: 'hidden', display: 'grid', placeItems: 'center', padding: 0, cursor: src && !bad && onOpen ? 'zoom-in' : 'default' } as const;
   const inner = src && !bad
-    ? <img src={src} alt={name} loading="lazy" decoding="async" onError={() => setBad(true)} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+    ? <img src={src} alt={name} loading="lazy" decoding="async" onError={() => setBad(true)} style={{ width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'center', display: 'block' }} />
     : <span aria-hidden="true" style={{ fontSize: px > 40 ? 14 : 11, color: 'var(--muted)' }}>{name.replace(/[^A-Za-z0-9 ]/g, '').split(' ').filter(Boolean).slice(0, 2).map(w => w[0]!.toUpperCase()).join('')}</span>;
   // a span, not a button, because it sits inside rows that are buttons themselves
   return src && !bad && onOpen

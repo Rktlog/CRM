@@ -97,50 +97,56 @@ async function stockFacts(skus: string[], exceptOrder: string | null = null, fre
     return [k, hit] as [string, ProductHit];
   }));
 }
-/** What is special about one show: SKUs hidden for it (plus the all-shows list), and which products are on its stand. A SKU list wins; a show with none falls back to its brand list. */
+/** What is special about one show: SKUs hidden for it (plus the all-shows list), and the SKUs on its stand. Both lists are remembered for 30 seconds, so this costs no database trip when warm. */
 async function showContext(showId: unknown) {
   const sid = typeof showId === 'string' && UUID.test(showId) ? showId : null;
-  const [hid, sl, brands] = await Promise.all([getHidden(), lists.showLists(sid), sid ? hand.getStandBrands(sid) : Promise.resolve([] as string[])]);
-  const brandSet = new Set(brands.map(b => b.toLowerCase()));
-  const bySku = sl.stand.size > 0;
-  const onStand = (sku: string, brand: string | null) => (bySku ? sl.stand.has(sku.toUpperCase()) : !!brand && brandSet.has(brand.toLowerCase()));
-  return { sid, hid, skusHidden: [...new Set([...hid.skusUpper, ...sl.hidden])], standSkus: sl.stand, standBrands: brandSet, standBrandList: brands, bySku, onStand };
+  const [hid, sl] = await Promise.all([getHidden(), lists.showLists(sid)]);
+  return { sid, hid, skusHidden: [...new Set([...hid.skusUpper, ...sl.hidden])], standSkus: sl.stand, onStand: (sku: string) => sl.stand.has(sku.toUpperCase()) };
 }
+
+/** The words of a search, as patterns. Each word must be somewhere in the SKU, name or brand, in any order: "pink candle" finds "Candle Set - Pink". */
+const wordLikes = (t: string) => [...new Set(t.toLowerCase().split(/[\s,;]+/).filter(Boolean))].slice(0, 6).map(w => `%${w.replace(/[%_\\]/g, m => '\\' + m)}%`);
 
 export async function searchProducts(q: unknown, showId?: unknown): Promise<ProductHit[]> {
   const term = String(q ?? '').trim();
   if (term.length < 2) return [];
-  const like = `%${term.replace(/[%_\\]/g, m => '\\' + m)}%`;
+  const words = wordLikes(term);
   const ctx = await showContext(showId), hid = ctx.hid;   // brands and SKUs hidden from trade shows (all shows, and this show's own list), kept for 30 seconds
   const rows = await prisma.$queryRaw<{ sku: string }[]>`
     select sku from crm.products
-    where (sku ilike ${like} or name ilike ${like} or barcode = ${term} or brand ilike ${like}) and coalesce(status, '') not in ('Deprecated') and coalesce(lifecycle, '') <> 'discontinued'
+    where (barcode = ${term} or not exists (select 1 from unnest(${words}::text[]) w where not (sku ilike w or name ilike w or brand ilike w))) and coalesce(status, '') not in ('Deprecated') and coalesce(lifecycle, '') <> 'discontinued'
       and coalesce(lower(brand), '') <> all(${hid.brandsLower}::text[]) and upper(sku) <> all(${ctx.skusHidden}::text[])
     order by (upper(sku) = upper(${term}) or barcode = ${term}) desc, (sku ilike ${term + '%'}) desc, name limit 25`;
   const facts = await guard(() => stockFacts(rows.map(r => r.sku)));
-  return rows.map(r => facts.get(r.sku.toUpperCase())!).filter(Boolean).map(h => (ctx.sid ? { ...h, onStand: ctx.onStand(h.sku, h.brand) } : h));
+  return rows.map(r => facts.get(r.sku.toUpperCase())!).filter(Boolean).map(h => (ctx.sid ? { ...h, onStand: ctx.onStand(h.sku) } : h));
 }
 
 /** One brand's products with pictures, price and stock, for showing a customer the range (and comparing). With no brand it gives just the list of brands. */
 const brandCache: { at: number; v: number; list: { brand: string; n: number }[] } = { at: 0, v: -1, list: [] };
-export async function productRange(brandIn: unknown, showId?: unknown, qIn?: unknown): Promise<{ brands: { brand: string; n: number }[]; stand: string[]; standSkus: string[]; products: ProductHit[] }> {
+const RANGE_PAGE = 60;
+/** The Show range. With no brand and no search it is the list of products on the show's stand (if the show has one); with a brand it is that brand; a search looks through everything.
+ *  `offset` pages through a long list: it asks for one more than a page, so `more` says whether there is another page. */
+export async function productRange(brandIn: unknown, showId?: unknown, qIn?: unknown, offsetIn?: unknown): Promise<{ brands: { brand: string; n: number }[]; standCount: number; standSkus: string[]; more: boolean; products: ProductHit[] }> {
   const brand = String(brandIn ?? '').trim().slice(0, 80), q = String(qIn ?? '').trim().slice(0, 60);
+  const offset = Math.min(Math.max(Math.floor(Number(offsetIn)) || 0, 0), 5000);
   const ctx = await showContext(showId), hid = ctx.hid;
-  const [brands, standBrands, rows] = await Promise.all([
+  const standView = !brand && !q && ctx.standSkus.size > 0;   // the first thing a rep sees: what is on the stand
+  const words = wordLikes(q);
+  const [brands, rows] = await Promise.all([
     Date.now() - brandCache.at < 600_000 && brandCache.list.length && brandCache.v === hid.v ? Promise.resolve(brandCache.list)
       : prisma.$queryRaw<{ brand: string; n: number }[]>`select brand, count(*)::int as n from crm.products where brand is not null and btrim(brand) <> '' and coalesce(status, '') not in ('Deprecated') and coalesce(lifecycle, '') <> 'discontinued'
           and lower(brand) <> all(${hid.brandsLower}::text[]) and upper(sku) <> all(${hid.skusUpper}::text[]) group by brand order by brand`
         .then(l => { brandCache.at = Date.now(); brandCache.v = hid.v; brandCache.list = l; return l; }),
-    // with a SKU list, the stand's brands are the brands of those SKUs (used only to group the brand drop-down); otherwise the old brand list
-    ctx.bySku ? prisma.$queryRaw<{ brand: string }[]>`select distinct brand from crm.products where upper(sku) = any(${[...ctx.standSkus]}::text[]) and brand is not null order by brand`.then(r => r.map(x => x.brand)) : Promise.resolve(ctx.standBrandList),
-    brand || q ? prisma.$queryRaw<{ sku: string }[]>`select sku from crm.products where coalesce(status, '') not in ('Deprecated') and coalesce(lifecycle, '') <> 'discontinued'
+    brand || q || standView ? prisma.$queryRaw<{ sku: string }[]>`select sku from crm.products where coalesce(status, '') not in ('Deprecated') and coalesce(lifecycle, '') <> 'discontinued'
       and coalesce(lower(brand), '') <> all(${hid.brandsLower}::text[]) and upper(sku) <> all(${ctx.skusHidden}::text[])
-      and (${brand} = '' or lower(brand) = lower(${brand})) and (${q} = '' or name ilike ${'%' + q.replace(/[%_\\]/g, m => '\\' + m) + '%'} or sku ilike ${'%' + q.replace(/[%_\\]/g, m => '\\' + m) + '%'})
-      order by name limit 60` : Promise.resolve([] as { sku: string }[]),
+      and (${!standView} or upper(sku) = any(${[...ctx.standSkus]}::text[]))
+      and (${brand} = '' or lower(brand) = lower(${brand})) and not exists (select 1 from unnest(${words}::text[]) w where not (name ilike w or sku ilike w or brand ilike w))
+      order by name, sku limit ${RANGE_PAGE + 1} offset ${offset}` : Promise.resolve([] as { sku: string }[]),
   ]);
-  const facts = rows.length ? await guard(() => stockFacts(rows.map(r => r.sku))) : new Map<string, ProductHit>();
-  const products = rows.map(r => facts.get(r.sku.toUpperCase())!).filter(Boolean);
-  return { brands, stand: standBrands, standSkus: ctx.sid ? products.filter(p => ctx.onStand(p.sku, p.brand)).map(p => p.sku) : [], products };
+  const more = rows.length > RANGE_PAGE, page = rows.slice(0, RANGE_PAGE);
+  const facts = page.length ? await guard(() => stockFacts(page.map(r => r.sku))) : new Map<string, ProductHit>();
+  const products = page.map(r => facts.get(r.sku.toUpperCase())!).filter(Boolean);
+  return { brands, standCount: ctx.standSkus.size, standSkus: ctx.sid ? products.filter(p => ctx.onStand(p.sku)).map(p => p.sku) : [], more, products };
 }
 
 export type VariantHit = ProductHit & { colour: string; onStand: boolean };
@@ -161,24 +167,8 @@ export async function productVariants(sku: unknown, showId?: unknown): Promise<{
   const same = rows.filter(r => { const x = splitColour(r.name); return x.base === base && x.colour && x.colour !== colour; });
   if (!same.length) return { colour, others: [] };
   const facts = await guard(() => stockFacts(same.map(r => r.sku)));
-  const others = same.map(r => ({ r, f: facts.get(r.sku.toUpperCase()) })).filter(x => x.f).map(x => ({ ...x.f!, colour: splitColour(x.r.name).colour!, onStand: ctx.onStand(x.f!.sku, x.f!.brand) }));
+  const others = same.map(r => ({ r, f: facts.get(r.sku.toUpperCase()) })).filter(x => x.f).map(x => ({ ...x.f!, colour: splitColour(x.r.name).colour!, onStand: ctx.onStand(x.f!.sku) }));
   return { colour, others: others.sort((a, b) => a.colour.localeCompare(b.colour)) };
-}
-
-// ---------- range on the stand ----------
-export async function getStand(showId: unknown) {
-  const sid = idOk(showId, 'That show');
-  const ready = await hand.standReady();
-  const [brands, allBrands] = await Promise.all([hand.getStandBrands(sid), ready ? hand.allBrands() : Promise.resolve([] as string[])]);   // one trip each, side by side
-  return { ready, brands, allBrands };
-}
-export async function saveStand(rep: Rep, showId: unknown, brands: unknown): Promise<void> {
-  const sid = idOk(showId, 'That show');
-  if (!isManager(rep)) throw new TsError('Only managers can set the range on the stand.', 403);
-  if (!(await hand.standReady())) throw new TsError('The range on the stand is not set up in the database yet. Ask whoever looks after Radar to run tradeshow-handoffs.sql.', 503);
-  const list = [...new Set((Array.isArray(brands) ? brands : []).map(b => String(b ?? '').trim()).filter(Boolean))].slice(0, 300);
-  await showRow(sid);
-  await hand.putStandBrands(sid, list);
 }
 
 // ---------- SKU lists for one show: on the stand, and hidden from this show ----------
