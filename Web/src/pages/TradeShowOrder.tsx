@@ -7,7 +7,7 @@ import ShowRange from '../components/ShowRange';
 import { PaymentPicker, PaymentSummary, type Pay } from '../components/TsPayment';
 import { useMe } from '../lib/useMe';
 import TsLogFollowUps from '../components/TsLogFollowUps';
-import { $, errMsg, shortDay, STAGE_TONE, type Incoming, type Order, type Product, type Stand, type Variant } from '../lib/tradeshow';
+import { $, errMsg, shortDay, STAGE_TONE, type Incoming, type Order, type Product, type Variant } from '../lib/tradeshow';
 import { liveStock as stockFor, liveTotals, packProblem } from '../lib/tsLive';
 import { applyOffers, freightFor, type Offer } from '../lib/tsOffers';
 import { PAY_TONE } from '../lib/tsExtra';
@@ -54,7 +54,6 @@ export default function TradeShowOrder() {
   const linesRef = useRef<Line[]>([]);
   const [lastSku, setLastSku] = useState<string | null>(null);   // the product just added: its other colours are suggested
   const [variants, setVariants] = useState<{ colour: string | null; others: Variant[] } | null>(null);
-  const [stand, setStand] = useState<Set<string>>(new Set());   // the brands physically on this show's stand
 
   const show = useCallback((x: Order) => {
     setO(x); setLines(x.lines.filter(l => l.kind !== 'gift').map(l => ({ sku: l.sku, name: l.name, brand: l.brand, kind: l.kind === 'bundle' ? 'bundle' as const : 'normal' as const, offerId: l.offerId, qty: l.qty, comment: l.comment ?? '', price: l.price, increment: l.increment, available: l.stock?.available ?? 0, pending: l.stock?.pending ?? 0, incoming: l.stock?.incoming ?? null, eta: l.stock?.eta ?? null }))); setDirty(false);
@@ -65,7 +64,6 @@ export default function TradeShowOrder() {
   useEffect(() => { load(); }, [load]);
   linesRef.current = lines;
   const showId = o?.show.id;
-  useEffect(() => { if (showId) apiGet(`/tradeshow/shows/${showId}/stand`).then((d: Stand) => setStand(new Set(d.brands.map(b => b.toLowerCase())))).catch(() => {}); }, [showId]);
   useEffect(() => {
     if (!lastSku) { setVariants(null); return; }
     let live = true;
@@ -76,9 +74,9 @@ export default function TradeShowOrder() {
   useEffect(() => {
     const term = q.trim(); if (term.length < 2) { setHits([]); return; }
     const mine = ++latest.current;
-    const t = setTimeout(() => apiGet(`/tradeshow/products?q=${encodeURIComponent(term)}`).then((d: { products: Product[] }) => { if (latest.current === mine) setHits(d.products); }).catch(() => {}), 250);
+    const t = setTimeout(() => apiGet(`/tradeshow/products?q=${encodeURIComponent(term)}${showId ? `&showId=${showId}` : ''}`).then((d: { products: Product[] }) => { if (latest.current === mine) setHits(d.products); }).catch(() => {}), 250);
     return () => clearTimeout(t);
-  }, [q]);
+  }, [q, showId]);
 
   async function act(f: () => Promise<any>, okText?: string) {
     if (busy) return;
@@ -197,7 +195,7 @@ export default function TradeShowOrder() {
               {hits.map(p => (
                 <button key={p.sku} type="button" onClick={() => add(p)} disabled={p.price === null} style={{ display: 'flex', gap: 10, width: '100%', textAlign: 'left', padding: '8px 12px', border: 0, borderBottom: '1px solid var(--line)', background: 'none', font: 'inherit', cursor: 'pointer', alignItems: 'center' }}>
                   <Thumb src={p.image} name={p.name} size={48} onOpen={() => setBig(p)} />
-                  <span style={{ flex: 1 }}><b>{p.name}</b>{p.brand && stand.has(p.brand.toLowerCase()) && <> <span className="pill teal">On the stand</span></>}<div className="acct-region" style={{ fontSize: 12.5 }}>{p.sku}{p.brand ? ` · ${p.brand}` : ''}{p.increment && p.increment > 1 ? ` · packs of ${p.increment}` : ''}</div></span>
+                  <span style={{ flex: 1 }}><b>{p.name}</b>{p.onStand && <> <span className="pill teal">On the stand</span></>}<div className="acct-region" style={{ fontSize: 12.5 }}>{p.sku}{p.brand ? ` · ${p.brand}` : ''}{p.increment && p.increment > 1 ? ` · packs of ${p.increment}` : ''}</div></span>
                   <span style={{ textAlign: 'right', fontSize: 13, whiteSpace: 'nowrap' }}>{p.price === null ? <span style={{ color: 'var(--rust)' }}>no wholesale price</span> : $(p.price)}<div style={{ color: p.free > 0 ? 'var(--teal)' : 'var(--rust)', fontSize: 12.5 }}>{stockText(p)}</div></span>
                 </button>
               ))}

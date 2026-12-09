@@ -95,9 +95,9 @@ export async function previewShowOrder(rep: Rep, ask: OrderAsk, today: string): 
     const label = [it.product ?? it.sku, it.colour].filter(Boolean).join(' ') || '(no product)';
     if (!qty) { problems.push({ what: label, reason: 'The quantity must be a whole number, 1 or more' }); continue; }
     if (!(it.product ?? it.sku)) { problems.push({ what: label, reason: 'No product was given' }); continue; }
-    const hits = await ts.searchProducts(it.sku ?? [it.product, it.colour].filter(Boolean).join(' '));
+    const hits = await ts.searchProducts(it.sku ?? [it.product, it.colour].filter(Boolean).join(' '), sh.show?.id);
     // a colour in the words may have hidden the plain name, so try the name alone too
-    const all = it.colour && !it.sku ? [...hits, ...(await ts.searchProducts(it.product))].filter((h, i, a) => a.findIndex(x => x.sku === h.sku) === i) : hits;
+    const all = it.colour && !it.sku ? [...hits, ...(await ts.searchProducts(it.product, sh.show?.id))].filter((h, i, a) => a.findIndex(x => x.sku === h.sku) === i) : hits;
     const r = pickProduct(all, it);
     if (r.problem) { problems.push(r.problem); continue; }
     const p = r.hit!;

@@ -5,6 +5,7 @@ import { prisma } from './prisma';
 import { sendAlert } from './alerts';
 import { wholesalePrice, retailPrice } from './pricing';
 import { getHidden } from './tsHidden';
+import * as lists from './tsShowLists';
 import * as hand from './tsHandoff';
 import { autoFreight, chargeSkus, dearReference, orderPlus, withOffers, writeLines } from './tradeshowOrderPlus';
 import {
@@ -47,7 +48,7 @@ const dearOf = (o: Linked): DearLink => (o.dear_id ? { number: o.dear_number!, s
 const stageOf = (o: Linked): OrderStage => orderStage(o.status, dearOf(o));
 
 // ---------- products and stock ----------
-export type ProductHit = { sku: string; name: string; brand: string | null; price: number | null; retail: number | null; increment: number | null; image: string | null; status: string | null; available: number; pending: number; free: number; incoming: { qty: number; date: string | null; po: string | null } | null; eta: string | null };
+export type ProductHit = { onStand?: boolean; sku: string; name: string; brand: string | null; price: number | null; retail: number | null; increment: number | null; image: string | null; status: string | null; available: number; pending: number; free: number; incoming: { qty: number; date: string | null; po: string | null } | null; eta: string | null };
 /** Units on trade show orders that DEAR has not allocated yet, by SKU (sent orders not yet confirmed in DEAR). */
 // What other orders have already taken is the slowest part of every stock figure. For screens that only SHOW stock (search, other colours, the range) the answer
 // is kept for 15 seconds, so several reps looking at the same products do not each make the database do it again. Saving an order always asks fresh.
@@ -96,39 +97,50 @@ async function stockFacts(skus: string[], exceptOrder: string | null = null, fre
     return [k, hit] as [string, ProductHit];
   }));
 }
-export async function searchProducts(q: unknown): Promise<ProductHit[]> {
+/** What is special about one show: SKUs hidden for it (plus the all-shows list), and which products are on its stand. A SKU list wins; a show with none falls back to its brand list. */
+async function showContext(showId: unknown) {
+  const sid = typeof showId === 'string' && UUID.test(showId) ? showId : null;
+  const [hid, sl, brands] = await Promise.all([getHidden(), lists.showLists(sid), sid ? hand.getStandBrands(sid) : Promise.resolve([] as string[])]);
+  const brandSet = new Set(brands.map(b => b.toLowerCase()));
+  const bySku = sl.stand.size > 0;
+  const onStand = (sku: string, brand: string | null) => (bySku ? sl.stand.has(sku.toUpperCase()) : !!brand && brandSet.has(brand.toLowerCase()));
+  return { sid, hid, skusHidden: [...new Set([...hid.skusUpper, ...sl.hidden])], standSkus: sl.stand, standBrands: brandSet, standBrandList: brands, bySku, onStand };
+}
+
+export async function searchProducts(q: unknown, showId?: unknown): Promise<ProductHit[]> {
   const term = String(q ?? '').trim();
   if (term.length < 2) return [];
   const like = `%${term.replace(/[%_\\]/g, m => '\\' + m)}%`;
-  const hid = await getHidden();   // brands and SKUs a manager has hidden from trade shows (kept for 30 seconds)
+  const ctx = await showContext(showId), hid = ctx.hid;   // brands and SKUs hidden from trade shows (all shows, and this show's own list), kept for 30 seconds
   const rows = await prisma.$queryRaw<{ sku: string }[]>`
     select sku from crm.products
     where (sku ilike ${like} or name ilike ${like} or barcode = ${term} or brand ilike ${like}) and coalesce(status, '') not in ('Deprecated') and coalesce(lifecycle, '') <> 'discontinued'
-      and coalesce(lower(brand), '') <> all(${hid.brandsLower}::text[]) and upper(sku) <> all(${hid.skusUpper}::text[])
+      and coalesce(lower(brand), '') <> all(${hid.brandsLower}::text[]) and upper(sku) <> all(${ctx.skusHidden}::text[])
     order by (upper(sku) = upper(${term}) or barcode = ${term}) desc, (sku ilike ${term + '%'}) desc, name limit 25`;
   const facts = await guard(() => stockFacts(rows.map(r => r.sku)));
-  return rows.map(r => facts.get(r.sku.toUpperCase())!).filter(Boolean);
+  return rows.map(r => facts.get(r.sku.toUpperCase())!).filter(Boolean).map(h => (ctx.sid ? { ...h, onStand: ctx.onStand(h.sku, h.brand) } : h));
 }
 
 /** One brand's products with pictures, price and stock, for showing a customer the range (and comparing). With no brand it gives just the list of brands. */
 const brandCache: { at: number; v: number; list: { brand: string; n: number }[] } = { at: 0, v: -1, list: [] };
-export async function productRange(brandIn: unknown, showId?: unknown, qIn?: unknown): Promise<{ brands: { brand: string; n: number }[]; stand: string[]; products: ProductHit[] }> {
+export async function productRange(brandIn: unknown, showId?: unknown, qIn?: unknown): Promise<{ brands: { brand: string; n: number }[]; stand: string[]; standSkus: string[]; products: ProductHit[] }> {
   const brand = String(brandIn ?? '').trim().slice(0, 80), q = String(qIn ?? '').trim().slice(0, 60);
-  const sid = typeof showId === 'string' && UUID.test(showId) ? showId : '00000000-0000-0000-0000-000000000000';
-  const hid = await getHidden();
-  const [brands, stand, rows] = await Promise.all([
+  const ctx = await showContext(showId), hid = ctx.hid;
+  const [brands, standBrands, rows] = await Promise.all([
     Date.now() - brandCache.at < 600_000 && brandCache.list.length && brandCache.v === hid.v ? Promise.resolve(brandCache.list)
       : prisma.$queryRaw<{ brand: string; n: number }[]>`select brand, count(*)::int as n from crm.products where brand is not null and btrim(brand) <> '' and coalesce(status, '') not in ('Deprecated') and coalesce(lifecycle, '') <> 'discontinued'
           and lower(brand) <> all(${hid.brandsLower}::text[]) and upper(sku) <> all(${hid.skusUpper}::text[]) group by brand order by brand`
         .then(l => { brandCache.at = Date.now(); brandCache.v = hid.v; brandCache.list = l; return l; }),
-    hand.getStandBrands(sid),
+    // with a SKU list, the stand's brands are the brands of those SKUs (used only to group the brand drop-down); otherwise the old brand list
+    ctx.bySku ? prisma.$queryRaw<{ brand: string }[]>`select distinct brand from crm.products where upper(sku) = any(${[...ctx.standSkus]}::text[]) and brand is not null order by brand`.then(r => r.map(x => x.brand)) : Promise.resolve(ctx.standBrandList),
     brand || q ? prisma.$queryRaw<{ sku: string }[]>`select sku from crm.products where coalesce(status, '') not in ('Deprecated') and coalesce(lifecycle, '') <> 'discontinued'
-      and coalesce(lower(brand), '') <> all(${hid.brandsLower}::text[]) and upper(sku) <> all(${hid.skusUpper}::text[])
+      and coalesce(lower(brand), '') <> all(${hid.brandsLower}::text[]) and upper(sku) <> all(${ctx.skusHidden}::text[])
       and (${brand} = '' or lower(brand) = lower(${brand})) and (${q} = '' or name ilike ${'%' + q.replace(/[%_\\]/g, m => '\\' + m) + '%'} or sku ilike ${'%' + q.replace(/[%_\\]/g, m => '\\' + m) + '%'})
       order by name limit 60` : Promise.resolve([] as { sku: string }[]),
   ]);
   const facts = rows.length ? await guard(() => stockFacts(rows.map(r => r.sku))) : new Map<string, ProductHit>();
-  return { brands, stand, products: rows.map(r => facts.get(r.sku.toUpperCase())!).filter(Boolean) };
+  const products = rows.map(r => facts.get(r.sku.toUpperCase())!).filter(Boolean);
+  return { brands, stand: standBrands, standSkus: ctx.sid ? products.filter(p => ctx.onStand(p.sku, p.brand)).map(p => p.sku) : [], products };
 }
 
 export type VariantHit = ProductHit & { colour: string; onStand: boolean };
@@ -142,15 +154,14 @@ export async function productVariants(sku: unknown, showId?: unknown): Promise<{
   if (!colour || base.length < 3) return { colour: null, others: [] };
   // the candidates share the base words and the brand; the names are then split again to be sure the base is the same
   const like = `%${base.replace(/[%_\\]/g, m => '\\' + m)}%`;
-  const hid = await getHidden();
+  const ctx = await showContext(showId), hid = ctx.hid;
   const rows = await prisma.$queryRaw<{ sku: string; name: string }[]>`
     select sku, name from crm.products where brand is not distinct from ${me.brand} and upper(sku) <> upper(${s}) and name ilike ${like} and coalesce(status, '') not in ('Deprecated') and coalesce(lifecycle, '') <> 'discontinued'
-      and coalesce(lower(brand), '') <> all(${hid.brandsLower}::text[]) and upper(sku) <> all(${hid.skusUpper}::text[]) order by name limit 60`;
+      and coalesce(lower(brand), '') <> all(${hid.brandsLower}::text[]) and upper(sku) <> all(${ctx.skusHidden}::text[]) order by name limit 60`;
   const same = rows.filter(r => { const x = splitColour(r.name); return x.base === base && x.colour && x.colour !== colour; });
   if (!same.length) return { colour, others: [] };
   const facts = await guard(() => stockFacts(same.map(r => r.sku)));
-  const stand = new Set((await hand.getStandBrands(typeof showId === 'string' && UUID.test(showId) ? showId : '00000000-0000-0000-0000-000000000000')).map(b => b.toLowerCase()));
-  const others = same.map(r => ({ r, f: facts.get(r.sku.toUpperCase()) })).filter(x => x.f).map(x => ({ ...x.f!, colour: splitColour(x.r.name).colour!, onStand: !!x.f!.brand && stand.has(x.f!.brand.toLowerCase()) }));
+  const others = same.map(r => ({ r, f: facts.get(r.sku.toUpperCase()) })).filter(x => x.f).map(x => ({ ...x.f!, colour: splitColour(x.r.name).colour!, onStand: ctx.onStand(x.f!.sku, x.f!.brand) }));
   return { colour, others: others.sort((a, b) => a.colour.localeCompare(b.colour)) };
 }
 
@@ -168,6 +179,38 @@ export async function saveStand(rep: Rep, showId: unknown, brands: unknown): Pro
   const list = [...new Set((Array.isArray(brands) ? brands : []).map(b => String(b ?? '').trim()).filter(Boolean))].slice(0, 300);
   await showRow(sid);
   await hand.putStandBrands(sid, list);
+}
+
+// ---------- SKU lists for one show: on the stand, and hidden from this show ----------
+const LIST_NAME = { stand: 'range on the stand', hidden: 'products not for this show' } as const;
+/** How many SKUs are in each list. Anyone signed in may see the counts; the SKUs themselves are for managers. */
+export async function showListInfo(showId: unknown) {
+  const sid = idOk(showId, 'That show');
+  const l = await lists.showLists(sid);
+  return { ready: l.ready, stand: l.stand.size, hidden: l.hidden.size };
+}
+async function managerList(rep: Rep, showId: unknown, kind: unknown) {
+  const sid = idOk(showId, 'That show'), k = lists.kindOk(kind);
+  if (!isManager(rep)) throw new TsError(`Only managers can change the ${LIST_NAME[k]}.`, 403);
+  if (!(await lists.listReady())) throw new TsError('The SKU lists are not set up in the database yet. Ask whoever looks after Radar to run tradeshow-sku-lists.sql.', 503);
+  await showRow(sid);
+  return { sid, k };
+}
+/** Reads the uploaded sheet and says which SKUs are real products. Saves nothing. */
+export async function checkShowList(rep: Rep, showId: unknown, kind: unknown, b: any) {
+  await managerList(rep, showId, kind);
+  const c = await lists.checkSkus(lists.skusFromSheet(b?.file));
+  return { total: c.total, found: c.found.length, skus: c.found.map(f => f.sku), sample: c.found.slice(0, 8), missing: c.missing.slice(0, 50), missingCount: c.missing.length };
+}
+export async function saveShowList(rep: Rep, showId: unknown, kind: unknown, b: any) {
+  const { sid, k } = await managerList(rep, showId, kind);
+  return lists.saveList(sid, k, b?.skus, b?.mode);
+}
+/** The SKUs in a list, with names, for the download. */
+export async function showListRows(rep: Rep, showId: unknown, kind: unknown) {
+  const { sid, k } = await managerList(rep, showId, kind);
+  const sh = await showRow(sid);
+  return { name: `${(sh as any)?.ref_name ?? 'show'}-${k === 'stand' ? 'on-the-stand' : 'not-for-this-show'}`.replace(/[^A-Za-z0-9._-]+/g, '-'), rows: await lists.listRows(sid, k) };
 }
 
 // ---------- customers ----------

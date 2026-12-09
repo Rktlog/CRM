@@ -35,7 +35,7 @@ export function PicLightbox({ p, onClose, onAdd }: { p: Pick<Product, 'sku' | 'n
     </div>, document.body);
 }
 
-/** The facts a rep needs to quote a product: both prices, stock in hand, what is already promised, and the next stock coming in with its date. */
+/** Prices on show, stock tucked away. Wholesale and retail are all that shows at a glance, so someone looking over the rep's shoulder does not see stock; "Stock details" opens the rest. */
 export function Facts({ p, compact = false }: { p: Pick<Product, 'price' | 'free' | 'available' | 'pending' | 'incoming' | 'eta'> & { retail?: number | null }; compact?: boolean }) {
   const row = (label: string, value: ReactNode) => <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="acct-region">{label}</span><span style={{ textAlign: 'right' }}>{value}</span></div>;
   const next = p.incoming ? `${p.incoming.qty} on ${p.incoming.date ?? 'a date not set yet'}${p.incoming.po ? ` (${p.incoming.po})` : ''}` : p.eta ? `ETA ${p.eta}` : 'None due';
@@ -43,10 +43,15 @@ export function Facts({ p, compact = false }: { p: Pick<Product, 'price' | 'free
     <div style={{ display: 'grid', gap: 2, fontSize: compact ? 12.5 : 13.5 }}>
       {row('Wholesale', p.price === null ? <span style={{ color: 'var(--rust)' }}>no price</span> : <b>{money(p.price)}</b>)}
       {row('Retail', p.retail == null ? <span className="acct-region">not set</span> : money(p.retail))}
-      {row('In hand', Math.max(p.available, 0))}
-      {p.pending > 0 && row('Already on orders', p.pending)}
-      {row('Free to sell', <span style={{ color: p.free > 0 ? 'var(--teal)' : 'var(--rust)' }}>{Math.max(p.free, 0)}</span>)}
-      {row('Next stock in', next)}
+      <details style={{ marginTop: 2 }}>
+        <summary style={{ cursor: 'pointer', fontSize: compact ? 12 : 13 }} className="acct-region">Stock details</summary>
+        <div style={{ display: 'grid', gap: 2, marginTop: 4 }}>
+          {row('In hand', Math.max(p.available, 0))}
+          {p.pending > 0 && row('Already on orders', p.pending)}
+          {row('Free to sell', <span style={{ color: p.free > 0 ? 'var(--teal)' : 'var(--rust)' }}>{Math.max(p.free, 0)}</span>)}
+          {row('Next stock in', next)}
+        </div>
+      </details>
     </div>
   );
 }
