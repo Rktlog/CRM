@@ -22,6 +22,7 @@ type Dataset = { key: string; blurb: string; args: string; run: (ctx: DataCtx, a
 // The helpers from the other parts of the app, in one place so a test can swap them. The credit and conversion ones are
 // loaded only when used.
 export const helpers = {
+  invoicedSales: async (...a: any[]) => (await import('./salesInvoiced')).invoicedSales(...(a as [any, any])),
   balances, unpaidInvoices, toShip, openQuotes,
   loadHeld: async (...a: any[]) => (await import('../routes/credit')).loadHeld(...(a as [any, any, any])),
   loadCreditNotes: async (...a: any[]) => (await import('../routes/credit')).loadCreditNotes(...(a as [any, any, any])),
@@ -126,6 +127,32 @@ async function ourProducts(): Promise<Ours[]> {
 }
 
 const DATASETS: Dataset[] = [
+  {
+    key: 'sales_invoiced',
+    blurb: 'SALES AS THE SALES DATA PAGE COUNTS THEM: each issued tax invoice on its invoice date, goods ex GST (no freight or card surcharge), with credit notes taken off. Use this for any question about how much was sold, by month, customer, rep or state. Its totals match the Sales Data page. (run_report sales lines add up order lines by order date, so they will not match: use that only for products, brands and units.)',
+    args: 'from, to (YYYY-MM-DD, by invoice date; default this financial year from 1 July to today), by (month, customer, rep, state or invoice; default month), state, rep (part of the name), customer (part of the name)',
+    async run(ctx, a) {
+      const from = isDay(a.from) ? a.from : (() => { const y = Number(ctx.today.slice(0, 4)), m = Number(ctx.today.slice(5, 7)); return `${m >= 7 ? y : y - 1}-07-01`; })();
+      const to = isDay(a.to) ? a.to : ctx.today;
+      const by = ['month', 'customer', 'rep', 'state', 'invoice'].includes(lc(a.by)) ? lc(a.by) : 'month';
+      const rows = await helpers.invoicedSales(ctx.rep, { from, to, states: regionsFrom(a.state), repName: text(a.rep) || undefined, customer: text(a.customer) || undefined });
+      const total = cents(rows.reduce((s, r) => s + r.amount, 0));
+      const credits = cents(rows.filter(r => r.kind === 'Credit note').reduce((s, r) => s + r.amount, 0));
+      const group = (key: (r: (typeof rows)[number]) => string) => {
+        const m = new Map<string, { sales: number; invoices: number; creditNotes: number }>();
+        for (const r of rows) { const k = key(r) || '(none)'; const g = m.get(k) ?? { sales: 0, invoices: 0, creditNotes: 0 }; g.sales += r.amount; if (r.kind === 'Credit note') g.creditNotes++; else g.invoices++; m.set(k, g); }
+        return [...m.entries()].sort((x, y) => by === 'month' ? x[0].localeCompare(y[0]) : y[1].sales - x[1].sales).map(([k, g]) => ({ group: k, sales: cents(g.sales), invoices: g.invoices, creditNotes: g.creditNotes }));
+      };
+      const summary = { from, to, total, invoices: rows.filter(r => r.kind === 'Invoice').length, creditNotes: rows.filter(r => r.kind === 'Credit note').length, creditNotesTotal: credits,
+        basis: 'Invoiced goods ex GST by invoice date, credit notes taken off, as on the Sales Data page' + (ctx.rep.role === 'manager' && !a.state && !a.rep && !a.customer ? ' (marketing and warranty orders are included in the whole-company total, as there)' : '') };
+      if (by === 'invoice') {
+        const out = rows.sort((x, y) => y.date.localeCompare(x.date)).slice(0, 2000).map(r => ({ date: r.date, customer: r.customer, state: r.state, rep: r.rep, order: r.number, invoice: r.invoice, kind: r.kind, counted: r.counted, amount: r.amount }));
+        return { columns: cols('date:Date', 'customer:Customer', 'state:State', 'rep:Rep', 'order:Order', 'invoice:Invoice or credit note', 'kind:Kind', 'counted:Counted as', 'amount:Goods ex GST'), rows: out, summary };
+      }
+      const label = { month: 'Month', customer: 'Customer', rep: 'Rep', state: 'State' }[by as 'month'];
+      return { columns: [{ key: 'group', label }, ...cols('sales:Sales ex GST', 'invoices:Invoices', 'creditNotes:Credit notes')], rows: group(r => by === 'month' ? r.month : by === 'customer' ? r.customer : by === 'rep' ? r.rep : r.state), summary };
+    },
+  },
   {
     key: 'balances_owing',
     blurb: 'Balance owing: one row per customer with what they owe, credit they hold, the net balance, and ageing (not yet due, 1 month, 2 months, 3 months, over 3 months overdue).',
