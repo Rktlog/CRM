@@ -119,6 +119,8 @@ async function main() {
   ok('a SKU, part of a name, upper case and extra spaces all work', (await search('  A2  ')) === 'A2' && (await search('BUNNY')) === 'B1' && (await search('mrs ertha bunny')) === 'B1');
   ok('every word must match: a word that is nowhere finds nothing', (await search('candle zebra')) === '');
   ok('one letter is too short, and % and _ are not wildcards', (await search('c')) === '' && (await search('%%')) === '' && (await search('can_le')) === '');
+  await pool.query(`insert into crm.products (sku, name, brand, status, available) values ('SUR', '1.5% Credit Card surcharge', null, 'Active', 0)`);   // a product with no brand (like the card surcharge) must not match every search
+  ok('a product with no brand only matches when its own SKU or name does', (await search('candle')) === 'A1,A2' && (await search('miffy')) === 'A1,A2,C1'.replace(',C1', '') && (await search('surcharge')) === 'SUR' && (await T.productRange('', S1, 'candle')).products.length === 2);
   const pageRows = Array.from({ length: 70 }, (_, i) => `('P${String(i).padStart(2, '0')}', 'Page Toy ${String(i).padStart(2, '0')}', 'Pager', 'Active', 1)`).join(',');
   await pool.query(`insert into crm.products (sku, name, brand, status, available) values ${pageRows}`);
   L.forgetShowLists();
