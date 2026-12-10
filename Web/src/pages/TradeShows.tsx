@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { apiGet } from '../lib/api';
 import { useMe } from '../lib/useMe';
 import TsShowForm from '../components/TsShowForm';
+import TsPastShows from '../components/TsPastShows';
 import TsHidden from '../components/TsHidden';
 import { RevealBar, useReveal } from '../lib/reveal';
 import { $, errMsg, shortDay, type FollowUpItem, type Show } from '../lib/tradeshow';
@@ -42,6 +43,7 @@ export default function TradeShows() {
   const [who, setWho] = useState<'mine' | 'team' | 'all'>('mine');
   const [err, setErr] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [past, setPast] = useState(false);
   const load = useCallback(() => { apiGet('/tradeshow/shows', { fresh: true }).then((d: { shows: Show[] }) => { setShows(d.shows); setErr(null); }).catch(e => setErr(errMsg(e))); }, []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { setFu(null); apiGet(`/tradeshow/followups?who=${who}`, { fresh: true }).then((d: { followUps: FollowUpItem[] }) => setFu(d.followUps)).catch(e => setErr(errMsg(e))); }, [who]);
@@ -52,7 +54,8 @@ export default function TradeShows() {
       <div className="acct-region" style={{ marginBottom: 14, maxWidth: 700 }}>Write orders and take leads at a show. Each order is emailed to sales with the file DEAR imports, and every order and lead gets a follow-up a week later.</div>
       {err && <div className="save-msg err" role="alert">{err}</div>}
       <div className="section">
-        <div style={{ display: 'flex', gap: 12, alignItems: 'baseline' }}><div className="panel-title" style={{ flex: 1 }}>Shows</div>{isManager && !adding && <button type="button" className="btn" onClick={() => setAdding(true)}>New show</button>}</div>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'baseline' }}><div className="panel-title" style={{ flex: 1 }}>Shows</div>{isManager && !adding && <button type="button" className="btn secondary" onClick={() => setPast(p => !p)}>{past ? 'Close past shows' : 'Add past shows from Excel'}</button>}{isManager && !adding && <button type="button" className="btn" onClick={() => setAdding(true)}>New show</button>}</div>
+        {isManager && past && <TsPastShows onSaved={load} />}
         {adding && <TsShowForm onSaved={id => nav(`/trade-shows/${id}`)} onCancel={() => setAdding(false)} />}
         {shows === null && !err && <div className="acct-region">Loading…</div>}
         {shows && !shows.length && <div className="empty-state">No shows yet.{isManager ? ' Press New show to set one up.' : ' A manager sets them up.'}</div>}
