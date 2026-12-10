@@ -11,7 +11,7 @@ import { autoFreight, chargeSkus, dearReference, loadOffersCached, orderPlus, wi
 import { inScope, type Offer } from './tsOffers';
 import {
   TsError, cleanReference, amendmentEmail, compareWithDear, lineChanges, splitColour, cleanText, dearCsv, defaultReference, firstFollowUp, followUpsClosed, gstRateFor, holdsStock, incrementProblem, nameKey, orderStage,
-  parseDay, parseDiscount, plusDays, parseNewCustomer, phoneKey, QUOTE_STAGE, round2, salesEmail, STAGE_LABEL, stockView, totals, type DearLink, type Discount, type OrderStage,
+  parseDay, parseDiscount, plusDays, parseAbn, parseNewCustomer, phoneKey, QUOTE_STAGE, round2, salesEmail, STAGE_LABEL, stockView, totals, type DearLink, type Discount, type OrderStage,
 } from './tradeshowCore';
 
 export { TsError };
@@ -362,6 +362,7 @@ export async function startOrder(rep: Rep, b: any): Promise<string> {
     const dref = dearReference(show.ref_name, day(o!.order_date)!);   // what sales type in DEAR; Radar's own adds the TS number
     await prisma.$queryRaw`update crm.ts_orders set dear_reference = ${dref}, reference = ${`${dref} ${o!.number}`} where id = ${o!.id}::uuid`;
     if (acct.isNew) await addSystemLog(o!.id, null, rep.id, 'New customer added at the show.');
+    if (acct.isNew && parseAbn(b?.newCustomer?.abn)) await addSystemLog(o!.id, null, rep.id, `${ABN_NOTE}${parseAbn(b.newCustomer.abn)}`);
     if (acct.isNew && b?.newCustomer?.stockistFormGiven === true) await addSystemLog(o!.id, null, rep.id, STOCKIST_NOTE);   // given out on the New customer screen, before the order existed
     return o!.id;
   });
@@ -481,9 +482,12 @@ async function emailSales(rep: Rep, oid: string, d: { alert: typeof sendAlert })
   const plus = await orderPlus(o, lines, t, stageOf(o));
   const charges = [...(ch.freight ? [{ sku: ch.freight, name: 'Freight', amount: t.freight }] : []), ...(ch.surcharge ? [{ sku: ch.surcharge, name: 'Credit card surcharge', amount: t.surcharge }] : [])];
   const pay = await hand.getHandoffWithProof(oid);
-  const stockistForm = o.new_customer && (await prisma.$queryRaw<{ one: number }[]>`select 1 as one from crm.ts_log where order_id = ${oid}::uuid and kind = 'system' and note = ${STOCKIST_NOTE} limit 1`).length > 0;
+  const notes = o.new_customer ? await prisma.$queryRaw<{ note: string }[]>`select note from crm.ts_log where order_id = ${oid}::uuid and kind = 'system' and (note = ${STOCKIST_NOTE} or note like ${ABN_NOTE + '%'})` : [];   // one trip for both
+  const stockistForm = notes.some(n => n.note === STOCKIST_NOTE);
+  const abn = notes.find(n => n.note.startsWith(ABN_NOTE))?.note.slice(ABN_NOTE.length) ?? null;
   const msg = salesEmail({
     stockistForm,
+    abn,
     number: o.number, kind: o.kind, reference: o.reference, dearReference: plus.dearReference, customerPo: o.customer_po, orderDate: day(o.order_date)!, showName: show.name, repName: o.rep_name,
     customer: { name: a.name, isNew: o.new_customer, region: a.region, contact: o.contact_name, email: o.contact_email, phone: o.contact_phone, address: o.delivery_address, terms: a.payment_terms },
     lines: lines.map((l, i) => { const f = facts.get(l.sku.toUpperCase()); return { sku: l.sku, name: l.name, qty: l.qty, price: Number(l.price), lineTotal: t.lineTotals[i]!, pct: t.linePcts[i], note: l.line_kind === 'gift' ? 'free bonus' : l.line_kind === 'bundle' ? 'bundle' : null, stock: f ? stockView(l.qty, f.available, f.pending, f.incoming, f.eta).note : 'not in Radar' }; }),
@@ -526,6 +530,7 @@ export async function sendAmendment(rep: Rep, id: unknown, d: { alert: typeof se
     return { emailed: r.sent, reason: why ?? 'sent' };
   });
 }
+const ABN_NOTE = 'New customer ABN: ';
 /** The stockist sign-up page on the Rhino Rhino site. A new customer fills it in themselves (business, ABN, addresses, terms, signature). Radar cannot read it, so Radar only notes that the rep gave it out. */
 export const STOCKIST_FORM_URL = 'https://www.rhinorhino.com.au/welcome-to-rhino-rhino-stockist';
 const STOCKIST_NOTE = 'Stockist sign-up form given to the customer at the show.';
