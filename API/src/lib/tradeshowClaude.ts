@@ -57,7 +57,7 @@ const FINDINGS_SCHEMA = { type: 'object', properties: {
 }, required: ['offers', 'appointments', 'checklist', 'oldShows', 'notes'] };
 const PICK_SCHEMA = { type: 'object', properties: Object.fromEntries(['offers', 'appointments', 'checklist', 'feedback', 'oldShows'].map(k => [k, { type: 'array', items: { type: 'string' } }])), required: ['offers', 'appointments', 'checklist', 'feedback', 'oldShows'] };
 async function callTool(system: string, user: string, tool: { name: string; description: string; input_schema: any }, maxTokens: number): Promise<{ input: any; inTok: number; outTok: number }> {
-  const msg = await getClient().messages.create({ model: smartModel(), max_tokens: maxTokens, system, tools: [tool], tool_choice: { type: 'tool', name: tool.name }, messages: [{ role: 'user', content: user }] });
+  const msg = await getClient().messages.create({ model: smartModel(), max_tokens: maxTokens, system, tools: [tool], tool_choice: { type: 'auto' }, messages: [{ role: 'user', content: `${user}\n\nGive your answer by calling the ${tool.name} tool.` }] });   // the current models refuse a forced tool, so ask for it in words
   const b = msg.content.find((x): x is Anthropic.ToolUseBlock => x.type === 'tool_use');
   if (!b) throw new TsError('Claude did not give an answer. Try again.', 502);
   return { input: b.input, inTok: msg.usage.input_tokens, outTok: msg.usage.output_tokens };

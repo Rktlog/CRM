@@ -89,8 +89,8 @@ export async function readBadge(rep: Rep, b: any): Promise<{ reading: BadgeReadi
   const off = checkCaps(await loadSettings(), await loadUsage(rep.id, today)); if (off) throw new TsError(off, 403);
   let msg: Anthropic.Message;
   try {
-    msg = await getClient().messages.create({ model: smartModel(), max_tokens: 700, system: SYSTEM, tools: [TOOL], tool_choice: { type: 'tool', name: 'badge' },
-      messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: mime as 'image/jpeg' | 'image/png' | 'image/webp', data } }, { type: 'text', text: 'Read this badge.' }] }] });
+    msg = await getClient().messages.create({ model: smartModel(), max_tokens: 700, system: SYSTEM, tools: [TOOL], tool_choice: { type: 'auto' },
+      messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: mime as 'image/jpeg' | 'image/png' | 'image/webp', data } }, { type: 'text', text: 'Read this badge. Give your answer by calling the badge tool.' }] }] });
   } catch (e) { const p = aiProblem(e); throw new TsError(p.message, p.status); }
   void prisma.$executeRaw`insert into crm.ai_usage (rep_id, feature, model, input_tokens, output_tokens) values (${rep.id}::uuid, 'tradeshow_badge', ${smartModel()}, ${msg.usage.input_tokens}, ${msg.usage.output_tokens})`.catch(() => undefined);
   const call = msg.content.find((x): x is Anthropic.ToolUseBlock => x.type === 'tool_use');
