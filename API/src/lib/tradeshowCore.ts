@@ -81,9 +81,10 @@ const ddmmyyyy = (day: string) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(da
 export const defaultReference = (refName: string, orderDay: string, number: string) => `${refName.trim()} ${ddmmyyyy(orderDay)} ${number}`.replace(/\s+/g, ' ').trim();
 export const TS_NO = /\bTS-\d{4,}\b/i;
 export function cleanReference(v: unknown): string {
-  const s = String(v ?? '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // Radar adds the TS number to the end itself (it is how the DEAR order is matched to this one), so one typed in by hand is dropped
+  const s = String(v ?? '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\s*\bTS-\d{4,}\s*$/i, '').trim();
   if (!s) throw new TsError('The reference cannot be empty.');
-  if (s.length > 100) throw new TsError('Keep the reference to 100 characters (DEAR\'s limit).');
+  if (s.length > 90) throw new TsError('Keep the reference to 90 characters (DEAR\'s limit is 100, and the TS number is added on the end).');
   return s;
 }
 const csvCell = (v: string | number) => { const s = String(v); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
@@ -153,7 +154,7 @@ export function salesEmail(o: EmailOrder): { subject: string; body: string } {
   const c = o.customer, t = o.totals, what = o.kind === 'quote' ? 'Quote' : 'Order';
   const body = [
     `${o.version > 1 ? 'UPDATED: ' : ''}A trade show ${o.kind} was written in Radar at ${o.showName}. Please enter it in DEAR${o.kind === 'quote' ? ' as a quote' : ''}.`, '',
-    `REFERENCE TO USE: ${o.dearReference ?? o.reference}`, ...(o.dearReference ? [`Radar reference: ${o.reference}`] : []), ...(o.customerPo ? [`Customer's PO: ${o.customerPo}`] : []), `Radar ${what.toLowerCase()}: ${o.number}, ${ddmmyyyy(o.orderDate)}, by ${o.repName ?? 'unknown'}`, '',
+    `REFERENCE TO USE IN DEAR (copy it exactly, with the TS number at the end): ${o.reference}`, ...(o.customerPo ? [`Customer's PO: ${o.customerPo}`] : []), `Radar ${what.toLowerCase()}: ${o.number}, ${ddmmyyyy(o.orderDate)}, by ${o.repName ?? 'unknown'}`, '',
     'CUSTOMER' + (c.isNew ? ' (NEW: not in DEAR yet, please set them up with this exact name)' : ''),
     ...(c.isNew && o.stockistForm ? ['  The customer was given the stockist sign-up form at the show. Please wait for their form before you authorise this.'] : []),
     `  ${c.name}${c.region ? ` (${c.region})` : ''}`, ...(c.contact ? [`  Contact: ${c.contact}`] : []), ...(c.email ? [`  Email: ${c.email}`] : []), ...(c.phone ? [`  Phone: ${c.phone}`] : []),

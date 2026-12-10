@@ -88,7 +88,7 @@ const m = salesEmail({ number: 'TS-0007', kind: 'order', reference: 'LIS 0608202
   customer: { name: 'Shop', isNew: false, region: 'NSW', contact: null, email: null, phone: null, address: null, terms: null },
   lines: r.lines.map((l, i) => ({ sku: l.sku, name: l.name, qty: l.qty, price: l.price, lineTotal: tt.lineTotals[i]!, pct: tt.linePcts[i], note: l.note, stock: 'In stock' })),
   totals: tt, notes: null, version: 1, chargesInFile: true, payBy: '2026-09-01', offersNote: r.applied.map(a => a.text), freightNote: 'NSW 4.5% metro, minimum $30.00' });
-ok('sales are told the short DEAR reference and Radar\'s own', m.body.includes('REFERENCE TO USE: LIS 06082026') && m.body.includes('Radar reference: LIS 06082026 TS-0007'));
+ok('sales are told to use the reference with the TS number on the end', /REFERENCE TO USE IN DEAR[^\n]*: LIS 06082026 TS-0007\n/.test(m.body) && !m.body.includes('Radar reference:'));
 ok('each line shows its own %, the offers, the freight reason and the pay-by date', m.body.includes('less 30%') && m.body.includes('Offers: -$30.00') && m.body.includes('(NSW 4.5% metro, minimum $30.00)') && m.body.includes('paid by 01/09/2026') && m.body.includes('EOL Miffy: 30% off'), m.body);
 
 console.log(`\npassed: ${pass}   failed: ${fail}`); process.exit(fail ? 1 : 0);
