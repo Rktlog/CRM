@@ -10,7 +10,7 @@ import * as hand from './tsHandoff';
 import { autoFreight, chargeSkus, dearReference, loadOffersCached, orderPlus, withOffers, writeLines } from './tradeshowOrderPlus';
 import { inScope, type Offer } from './tsOffers';
 import {
-  TsError, cleanReference, compareWithDear, lineChanges, splitColour, cleanText, dearCsv, defaultReference, firstFollowUp, followUpsClosed, gstRateFor, holdsStock, incrementProblem, nameKey, orderStage,
+  TsError, cleanReference, amendmentEmail, compareWithDear, lineChanges, splitColour, cleanText, dearCsv, defaultReference, firstFollowUp, followUpsClosed, gstRateFor, holdsStock, incrementProblem, nameKey, orderStage,
   parseDay, parseDiscount, plusDays, parseNewCustomer, phoneKey, QUOTE_STAGE, round2, salesEmail, STAGE_LABEL, stockView, totals, type DearLink, type Discount, type OrderStage,
 } from './tradeshowCore';
 
@@ -478,10 +478,7 @@ async function emailSales(rep: Rep, oid: string, d: { alert: typeof sendAlert })
   const plus = await orderPlus(o, lines, t, stageOf(o));
   const charges = [...(ch.freight ? [{ sku: ch.freight, name: 'Freight', amount: t.freight }] : []), ...(ch.surcharge ? [{ sku: ch.surcharge, name: 'Credit card surcharge', amount: t.surcharge }] : [])];
   const pay = await hand.getHandoffWithProof(oid);
-  // what was amended since sales last got it (each amendment wrote a log line)
-  const changes = v!.v > 1 ? (await prisma.$queryRaw<{ note: string }[]>`select note from crm.ts_log where order_id = ${oid}::uuid and kind = 'system' and note like 'Amended: %' and at > coalesce(${o.emailed_at ?? null}::timestamptz, 'epoch'::timestamptz) order by at`).map(r => r.note.replace(/^Amended: /, '').replace(/\.$/, '')).flatMap(x => x.split('; ')) : [];
   const msg = salesEmail({
-    changes,
     number: o.number, kind: o.kind, reference: o.reference, dearReference: plus.dearReference, customerPo: o.customer_po, orderDate: day(o.order_date)!, showName: show.name, repName: o.rep_name,
     customer: { name: a.name, isNew: o.new_customer, region: a.region, contact: o.contact_name, email: o.contact_email, phone: o.contact_phone, address: o.delivery_address, terms: a.payment_terms },
     lines: lines.map((l, i) => { const f = facts.get(l.sku.toUpperCase()); return { sku: l.sku, name: l.name, qty: l.qty, price: Number(l.price), lineTotal: t.lineTotals[i]!, pct: t.linePcts[i], note: l.line_kind === 'gift' ? 'free bonus' : l.line_kind === 'bundle' ? 'bundle' : null, stock: f ? stockView(l.qty, f.available, f.pending, f.incoming, f.eta).note : 'not in Radar' }; }),
@@ -493,9 +490,36 @@ async function emailSales(rep: Rep, oid: string, d: { alert: typeof sendAlert })
   const r = await d.alert('tradeshow_order' as any, msg, { relatedId: `ts|${oid}|v${v!.v}`, attachments: [{ name: file, mime: 'text/csv', data: Buffer.from(csv, 'utf8') }, ...(pay?.mode === 'paid' && pay.proof ? [{ name: `payment-${o.number}${pay.proofMime === 'image/png' ? '.png' : pay.proofMime === 'image/webp' ? '.webp' : '.jpg'}`, mime: pay.proofMime ?? 'image/jpeg', data: pay.proof }] : [])] } as any);
   const why = r.sent ? null : r.reason === 'off' ? 'The "Trade show orders" email list is off in Settings (Email alerts). Switch it on with sales@ in it, then press Send again.' : r.reason;
   await prisma.$queryRaw`update crm.ts_orders set emailed_at = case when ${r.sent}::boolean then now() else emailed_at end, email_error = ${why} where id = ${oid}::uuid`;
-  if (r.sent && changes.length && pay) { try { await hand.setActioned(oid, rep.id, false, null); } catch { /* the payment record is optional */ } }   // amended: it is back on sales' To action list
-  await addSystemLog(oid, null, rep.id, r.sent ? `Emailed to sales${v!.v > 1 ? ` again (version ${v!.v})` : ''}${changes.length ? ', with what changed' : ''} with ${file}. Reference: ${o.reference}` : `Not emailed to sales: ${why}`);
+  await addSystemLog(oid, null, rep.id, r.sent ? `Emailed to sales${v!.v > 1 ? ` again (version ${v!.v})` : ''} with ${file}. Reference: ${o.reference}` : `Not emailed to sales: ${why}`);
   return { emailed: r.sent, reason: why ?? 'sent' };
+}
+/** An amended order: a short email to sales with only what changed (no file), and the order goes back on their To action list. */
+export async function sendAmendment(rep: Rep, id: unknown, d: { alert: typeof sendAlert } = { alert: sendAlert }): Promise<{ emailed: boolean; reason: string }> {
+  const oid = idOk(id, 'That order');
+  return guard(async () => {
+    const o = await orderRow(oid);
+    if (o.status !== 'sent') throw new TsError('Only a confirmed order can be amended.');
+    if (!canEdit(rep, o)) throw new TsError('Only the person who wrote it, or a manager, can send an amendment.', 403);
+    // the changes written since sales last heard: after the last amendment email, or after the order email if there has been none
+    const rows = await prisma.$queryRaw<{ note: string; kind: string }[]>`select note, case when note like 'Amended: %' then 'a' else 'e' end as kind from crm.ts_log where order_id = ${oid}::uuid and kind = 'system' and (note like 'Amended: %' or note like 'Amendment emailed%' or note like 'Emailed to sales%') order by at`;
+    const lastSent = rows.map(r => r.kind).lastIndexOf('e');
+    const changes = rows.slice(lastSent + 1).filter(r => r.kind === 'a').flatMap(r => r.note.replace(/^Amended: /, '').replace(/\.$/, '').split('; '));
+    if (!changes.length) throw new TsError('Nothing has changed since sales were last told.');
+    const [a] = await prisma.$queryRaw<any[]>`select name, region from crm.accounts where id = ${o.account_id}::uuid`;
+    const lines = (await linesOf([oid])).get(oid) ?? [];
+    const t = orderTotals(o, lines.map(l => ({ qty: l.qty, price: Number(l.price), pct: Number(l.pct) || 0 })));
+    const pay = await hand.getHandoff(oid);
+    const app = (process.env.APP_URL ?? '').replace(/\/+$/, '');
+    const msg = amendmentEmail({ number: o.number, kind: o.kind, customer: a?.name ?? 'Unknown', region: a?.region ?? null, reference: (o.dear_reference ?? o.reference), repName: o.rep_name, changes, totalIncGst: t.total, totalExGst: t.exGst,
+      paidAtShow: pay?.mode === 'paid' && pay.amount != null ? Number(pay.amount) : null, link: app ? `${app}/trade-shows/orders/${oid}` : null });
+    const r = await d.alert('tradeshow_order' as any, msg, { relatedId: `tsa|${oid}|${Date.now()}` });
+    const why = r.sent ? null : r.reason === 'off' ? 'The "Trade show orders" email list is off in Settings (Email alerts). Switch it on with sales@ in it, then press Send again.' : r.reason;
+    if (r.sent) {
+      await addSystemLog(oid, null, rep.id, `Amendment emailed to sales: ${changes.join('; ')}.`);
+      try { await hand.setActioned(oid, rep.id, false, null); } catch { /* the payment record is optional */ }   // it is back on sales' To action list
+    } else await addSystemLog(oid, null, rep.id, `Amendment not emailed to sales: ${why}`);
+    return { emailed: r.sent, reason: why ?? 'sent' };
+  });
 }
 export async function cancelOrder(rep: Rep, id: unknown, reason: unknown): Promise<void> {
   const oid = idOk(id, 'That order');

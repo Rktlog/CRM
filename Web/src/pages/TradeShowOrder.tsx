@@ -294,9 +294,9 @@ export default function TradeShowOrder() {
           <button type="button" className="link-btn" style={{ color: 'var(--rust)' }} disabled={busy} onClick={async () => { if (window.confirm('Throw this draft away?')) { await apiPost(`/tradeshow/orders/${id}/cancel`, {}); nav(`/trade-shows/${o.show.id}`); } }}>Discard draft</button>
         </>}
         {o.status === 'sent' && mine && amending && <>
-          <button type="button" className="btn" disabled={busy || !lines.length || lines.some(l => l.qty < 1)} onClick={async () => { const r = await act(async () => { await apiPatch(`/tradeshow/orders/${id}`, body()); return apiPost(`/tradeshow/orders/${id}/resend`, {}); }); if (r) { setAmending(false); setMsg(r.emailed ? { ok: true, text: 'Amended and sent to sales with what changed.' } : { ok: false, text: `Saved, but not emailed: ${r.reason}` }); } }}>Save and send to sales</button>
+          <button type="button" className="btn" disabled={busy || !lines.length || lines.some(l => l.qty < 1)} onClick={async () => { const r = await act(async () => { await apiPatch(`/tradeshow/orders/${id}`, body()); return apiPost(`/tradeshow/orders/${id}/amendment`, {}); }); if (r) { setAmending(false); setMsg(r.emailed ? { ok: true, text: 'Amended. Sales have an email with only what changed.' } : { ok: false, text: `Saved, but not emailed: ${r.reason}` }); } }}>Save and send to sales</button>
           <button type="button" className="btn secondary" disabled={busy} onClick={() => { setAmending(false); setDirty(false); load(); }}>Cancel changes</button>
-          <span className="acct-region" style={{ fontSize: 13 }}>Sales get an email listing exactly what changed.</span>
+          <span className="acct-region" style={{ fontSize: 13 }}>Sales get a short email with only what changed, and no file.</span>
         </>}
         {o.status === 'sent' && mine && !amending && <>
           {canAmend && <button type="button" className="btn" disabled={busy} onClick={() => { setAmending(true); setMsg(null); }}>Amend order</button>}

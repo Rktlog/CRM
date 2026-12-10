@@ -101,7 +101,6 @@ export type EmailOrder = {
   customer: { name: string; isNew: boolean; region: string | null; contact: string | null; email: string | null; phone: string | null; address: string | null; terms: string | null };
   lines: { sku: string; name: string; qty: number; price: number; lineTotal: number; stock: string; pct?: number; note?: string | null }[];
   totals: Totals; notes: string | null; version: number; chargesInFile: boolean;
-  changes?: string[];   // what was amended since sales last got it
   dearReference?: string; payBy?: string | null; offersNote?: string[]; freightNote?: string | null;
   payment?: { mode: 'later' | 'paid'; method: 'bank' | 'card' | null; amount: number | null; proofName: string | null } | null;
 };
@@ -125,6 +124,20 @@ export function lineChanges(before: { sku: string; name: string; qty: number; ki
   for (const [k, o] of a) if (!b.has(k)) out.push(`Removed ${o.qty} x ${o.sku} ${o.name}`);
   return out;
 }
+export type AmendEmail = { number: string; kind: 'order' | 'quote'; customer: string; region: string | null; reference: string; repName: string | null; changes: string[]; totalIncGst: number; totalExGst: number; paidAtShow: number | null; link: string | null };
+/** The short email to sales when an order is changed after they got it: what changed, the new total, and what the customer owes or is owed. No file: sales edits the DEAR order they already have. */
+export function amendmentEmail(o: AmendEmail): { subject: string; body: string } {
+  const what = o.kind === 'quote' ? 'quote' : 'order', diff = o.paidAtShow != null ? round2(o.totalIncGst - o.paidAtShow) : null;
+  const body = [
+    `AMENDED: a ${what} you already have was changed in Radar. Please change the DEAR ${what} to match. There is no file with this email: edit the one you have.`, '',
+    `REFERENCE IN DEAR: ${o.reference}`, `Radar ${what}: ${o.number}${o.repName ? `, by ${o.repName}` : ''}`, `Customer: ${o.customer}${o.region ? ` (${o.region})` : ''}`, '',
+    'WHAT CHANGED', ...o.changes.map(x => `  ${x}`), '',
+    `NEW TOTAL: $${money(o.totalIncGst)} inc GST ($${money(o.totalExGst)} ex GST)`,
+    ...(diff == null ? [] : diff > 0.005 ? [`PAYMENT: the customer paid $${money(o.paidAtShow!)} at the show, so they now owe $${money(diff)} more.`] : diff < -0.005 ? [`PAYMENT: the customer paid $${money(o.paidAtShow!)} at the show, so they are owed $${money(-diff)} back.`] : [`PAYMENT: the customer paid $${money(o.paidAtShow!)} at the show, which still covers it.`]),
+    ...(o.link ? ['', `Full order in Radar: ${o.link}`] : []),
+  ].join('\n');
+  return { subject: `[Radar] Order amended: ${o.number}, ${o.customer}, new total $${money(o.totalIncGst)} inc GST`.slice(0, 200), body };
+}
 export type DearRow = { sku: string; name: string; status: 'same' | 'added' | 'removed' | 'qty'; radarQty: number; dearQty: number };
 /** The lines the rep wrote against the lines in the linked DEAR order, by SKU. Charge lines (freight, card surcharge) are left out: DEAR has them and Radar keeps them as totals. */
 export function compareWithDear(radar: { sku: string; name: string; qty: number }[], dear: { sku: string; name: string; qty: number }[], ignore: (string | null)[]): { rows: DearRow[]; added: number; removed: number; changed: number } {
@@ -138,7 +151,6 @@ export function compareWithDear(radar: { sku: string; name: string; qty: number 
 export function salesEmail(o: EmailOrder): { subject: string; body: string } {
   const c = o.customer, t = o.totals, what = o.kind === 'quote' ? 'Quote' : 'Order';
   const body = [
-    ...(o.version > 1 && o.changes?.length ? ['AMENDED: this was changed after you first got it. What changed:', ...o.changes.map(x => `  ${x}`), 'If it is already in DEAR, please change the DEAR order to match. If it is not in DEAR yet, use this new file. Please do not enter it twice.', ''] : []),
     `${o.version > 1 ? 'UPDATED: ' : ''}A trade show ${o.kind} was written in Radar at ${o.showName}. Please enter it in DEAR${o.kind === 'quote' ? ' as a quote' : ''}.`, '',
     `REFERENCE TO USE: ${o.dearReference ?? o.reference}`, ...(o.dearReference ? [`Radar reference: ${o.reference}`] : []), ...(o.customerPo ? [`Customer's PO: ${o.customerPo}`] : []), `Radar ${what.toLowerCase()}: ${o.number}, ${ddmmyyyy(o.orderDate)}, by ${o.repName ?? 'unknown'}`, '',
     'CUSTOMER' + (c.isNew ? ' (NEW: not in DEAR yet, please set them up with this exact name)' : ''),

@@ -78,6 +78,7 @@ tradeshowRouter.post('/orders', h('start order', async (req, res) => res.status(
 tradeshowRouter.get('/orders/:id', h('order', async (req, res) => res.json({ order: await ts.getOrder(req.params.id) })));
 tradeshowRouter.patch('/orders/:id', h('save order', async (req, res) => { await ts.saveOrder(rep(req), req.params.id, req.body ?? {}); res.json({ order: await ts.getOrder(req.params.id) }); }));
 tradeshowRouter.post('/orders/:id/confirm', h('confirm', async (req, res) => { const r = await ts.confirmOrder(rep(req), req.params.id); res.json({ ...r, order: await ts.getOrder(req.params.id) }); }));
+tradeshowRouter.post('/orders/:id/amendment', h('amendment', async (req, res) => { const r = await ts.sendAmendment(rep(req), req.params.id); res.json({ ...r, order: await ts.getOrder(req.params.id) }); }));
 tradeshowRouter.post('/orders/:id/resend', h('resend', async (req, res) => { const r = await ts.resendOrder(rep(req), req.params.id); res.json({ ...r, order: await ts.getOrder(req.params.id) }); }));
 tradeshowRouter.post('/orders/:id/cancel', h('cancel', async (req, res) => { await ts.cancelOrder(rep(req), req.params.id, req.body?.reason); res.json({ ok: true }); }));
 tradeshowRouter.post('/orders/:id/link', h('link', async (req, res) => { await ts.linkDear(rep(req), req.params.id, req.body?.number); res.json({ order: await ts.getOrder(req.params.id) }); }));
