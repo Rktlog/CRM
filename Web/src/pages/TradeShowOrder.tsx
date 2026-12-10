@@ -4,6 +4,7 @@ import { apiGet, apiPatch, apiPost, apiPutText } from '../lib/api';
 import { blobToBase64, shrinkImage } from '../lib/shrinkImage';
 import { Thumb, PicLightbox } from '../components/ProductPic';
 import ShowRange from '../components/ShowRange';
+import TsStockistForm from '../components/TsStockistForm';
 import { PaymentPicker, PaymentSummary, type Pay } from '../components/TsPayment';
 import { useMe } from '../lib/useMe';
 import TsLogFollowUps from '../components/TsLogFollowUps';
@@ -173,6 +174,7 @@ export default function TradeShowOrder() {
         </div>
       </div>
 
+      {o.newCustomer && o.stockistFormUrl && mine && o.status !== 'cancelled' && <TsStockistForm orderId={o.id} url={o.stockistFormUrl} given={!!o.stockistFormGiven} customerName={o.customer.name} customerEmail={o.contact.email ?? o.customer.email ?? null} onChange={load} />}
       <OffersPanel offers={o.offers} applied={A ? A.applied : o.applied} prompts={A ? A.prompts : o.prompts} payBy={A ? A.payBy : o.payBy} payByOverdue={o.payByOverdue} canEdit={draft && !!mine} onAddBundle={addBundle} />
       {draft && mine && (
         <div className="section" style={{ marginBottom: 14 }}>

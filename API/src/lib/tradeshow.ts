@@ -478,7 +478,9 @@ async function emailSales(rep: Rep, oid: string, d: { alert: typeof sendAlert })
   const plus = await orderPlus(o, lines, t, stageOf(o));
   const charges = [...(ch.freight ? [{ sku: ch.freight, name: 'Freight', amount: t.freight }] : []), ...(ch.surcharge ? [{ sku: ch.surcharge, name: 'Credit card surcharge', amount: t.surcharge }] : [])];
   const pay = await hand.getHandoffWithProof(oid);
+  const stockistForm = o.new_customer && (await prisma.$queryRaw<{ one: number }[]>`select 1 as one from crm.ts_log where order_id = ${oid}::uuid and kind = 'system' and note = ${STOCKIST_NOTE} limit 1`).length > 0;
   const msg = salesEmail({
+    stockistForm,
     number: o.number, kind: o.kind, reference: o.reference, dearReference: plus.dearReference, customerPo: o.customer_po, orderDate: day(o.order_date)!, showName: show.name, repName: o.rep_name,
     customer: { name: a.name, isNew: o.new_customer, region: a.region, contact: o.contact_name, email: o.contact_email, phone: o.contact_phone, address: o.delivery_address, terms: a.payment_terms },
     lines: lines.map((l, i) => { const f = facts.get(l.sku.toUpperCase()); return { sku: l.sku, name: l.name, qty: l.qty, price: Number(l.price), lineTotal: t.lineTotals[i]!, pct: t.linePcts[i], note: l.line_kind === 'gift' ? 'free bonus' : l.line_kind === 'bundle' ? 'bundle' : null, stock: f ? stockView(l.qty, f.available, f.pending, f.incoming, f.eta).note : 'not in Radar' }; }),
@@ -519,6 +521,19 @@ export async function sendAmendment(rep: Rep, id: unknown, d: { alert: typeof se
       try { await hand.setActioned(oid, rep.id, false, null); } catch { /* the payment record is optional */ }   // it is back on sales' To action list
     } else await addSystemLog(oid, null, rep.id, `Amendment not emailed to sales: ${why}`);
     return { emailed: r.sent, reason: why ?? 'sent' };
+  });
+}
+/** The stockist sign-up page on the Rhino Rhino site. A new customer fills it in themselves (business, ABN, addresses, terms, signature). Radar cannot read it, so Radar only notes that the rep gave it out. */
+export const STOCKIST_FORM_URL = process.env.STOCKIST_FORM_URL?.trim() || 'https://www.rhinorhino.com.au/welcome-to-rhino-rhino-stockist';
+const STOCKIST_NOTE = 'Stockist sign-up form given to the customer at the show.';
+export async function stockistFormGiven(rep: Rep, id: unknown): Promise<void> {
+  const oid = idOk(id, 'That order');
+  await guard(async () => {
+    const o = await orderRow(oid);
+    if (!canEdit(rep, o)) throw new TsError('Only the person who wrote it, or a manager, can do that.', 403);
+    if (o.status === 'cancelled') throw new TsError('A cancelled order cannot be changed.');
+    const [had] = await prisma.$queryRaw<{ one: number }[]>`select 1 as one from crm.ts_log where order_id = ${oid}::uuid and kind = 'system' and note = ${STOCKIST_NOTE} limit 1`;
+    if (!had) await addSystemLog(oid, null, rep.id, STOCKIST_NOTE);
   });
 }
 export async function cancelOrder(rep: Rep, id: unknown, reason: unknown): Promise<void> {
@@ -579,7 +594,7 @@ export async function getOrder(id: unknown) {
     const dearDiff = o.dear_id && o.status === 'sent' && stage !== 'voided_in_dear' && dearLines.length
       ? compareWithDear(lines.map(l => ({ sku: l.sku, name: l.name, qty: l.qty })), dearLines.map(l => ({ sku: l.sku, name: l.name ?? l.sku, qty: Number(l.qty) })), [ch.freight, ch.surcharge]) : null;
     return {
-      dearDiff, id: o.id, number: o.number, kind: o.kind, status: o.status, stage, stageLabel: STAGE_LABEL[stage], show: showOut(show), customer: a, newCustomer: o.new_customer,
+      stockistFormUrl: STOCKIST_FORM_URL, stockistFormGiven: log.some((x: any) => x.note === STOCKIST_NOTE), dearDiff, id: o.id, number: o.number, kind: o.kind, status: o.status, stage, stageLabel: STAGE_LABEL[stage], show: showOut(show), customer: a, newCustomer: o.new_customer,
       orderDate: day(o.order_date)!, reference: o.reference, customerPo: o.customer_po, notes: o.notes, repId: o.rep_id, repName: o.rep_name,
       contact: { name: o.contact_name, email: o.contact_email, phone: o.contact_phone, address: o.delivery_address },
       discount: discountOf(o), freight: Number(o.freight), cardPayment: o.card_payment, cardSurchargePct: num(o.card_surcharge_pct), gstRate: Number(o.gst_rate),

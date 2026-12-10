@@ -101,6 +101,7 @@ export type EmailOrder = {
   customer: { name: string; isNew: boolean; region: string | null; contact: string | null; email: string | null; phone: string | null; address: string | null; terms: string | null };
   lines: { sku: string; name: string; qty: number; price: number; lineTotal: number; stock: string; pct?: number; note?: string | null }[];
   totals: Totals; notes: string | null; version: number; chargesInFile: boolean;
+  stockistForm?: boolean;   // the customer was given the stockist sign-up form at the show
   dearReference?: string; payBy?: string | null; offersNote?: string[]; freightNote?: string | null;
   payment?: { mode: 'later' | 'paid'; method: 'bank' | 'card' | null; amount: number | null; proofName: string | null } | null;
 };
@@ -154,6 +155,7 @@ export function salesEmail(o: EmailOrder): { subject: string; body: string } {
     `${o.version > 1 ? 'UPDATED: ' : ''}A trade show ${o.kind} was written in Radar at ${o.showName}. Please enter it in DEAR${o.kind === 'quote' ? ' as a quote' : ''}.`, '',
     `REFERENCE TO USE: ${o.dearReference ?? o.reference}`, ...(o.dearReference ? [`Radar reference: ${o.reference}`] : []), ...(o.customerPo ? [`Customer's PO: ${o.customerPo}`] : []), `Radar ${what.toLowerCase()}: ${o.number}, ${ddmmyyyy(o.orderDate)}, by ${o.repName ?? 'unknown'}`, '',
     'CUSTOMER' + (c.isNew ? ' (NEW: not in DEAR yet, please set them up with this exact name)' : ''),
+    ...(c.isNew && o.stockistForm ? ['  The customer was given the stockist sign-up form at the show. Please wait for their form before you authorise this.'] : []),
     `  ${c.name}${c.region ? ` (${c.region})` : ''}`, ...(c.contact ? [`  Contact: ${c.contact}`] : []), ...(c.email ? [`  Email: ${c.email}`] : []), ...(c.phone ? [`  Phone: ${c.phone}`] : []),
     ...(c.address ? [`  Deliver to: ${c.address}`] : []), ...(c.terms ? [`  Terms: ${c.terms}`] : []), '',
     'PRODUCTS (wholesale ex GST)',
