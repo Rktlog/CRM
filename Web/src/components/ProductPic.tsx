@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Product } from '../lib/tradeshow';
+import ProductStatusPill from './ProductStatusPill';
 
 // Product pictures for the trade show order page. A picture loads only when it scrolls into view, and a product with no picture (or one that will not load)
 // shows a plain box with its first letters, so a row never jumps or breaks.
@@ -85,7 +86,7 @@ export function PicLightbox({ p, onClose, onAdd }: { p: Pick<Product, 'sku' | 'n
 }
 
 /** Prices on show, stock tucked away. Wholesale and retail are all that shows at a glance, so someone looking over the rep's shoulder does not see stock; "Stock details" opens the rest. */
-export function Facts({ p, compact = false }: { p: Pick<Product, 'price' | 'free' | 'available' | 'pending' | 'incoming' | 'eta'> & { retail?: number | null }; compact?: boolean }) {
+export function Facts({ p, compact = false }: { p: Pick<Product, 'price' | 'free' | 'available' | 'pending' | 'incoming' | 'eta'> & { retail?: number | null; lifecycle?: string | null }; compact?: boolean }) {
   const row = (label: string, value: ReactNode) => <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span className="acct-region">{label}</span><span style={{ textAlign: 'right' }}>{value}</span></div>;
   const next = p.incoming ? `${p.incoming.qty} on ${p.incoming.date ?? 'a date not set yet'}${p.incoming.po ? ` (${p.incoming.po})` : ''}` : p.eta ? `ETA ${p.eta}` : 'None due';
   return (
@@ -99,6 +100,7 @@ export function Facts({ p, compact = false }: { p: Pick<Product, 'price' | 'free
           {p.pending > 0 && row('Already on orders', p.pending)}
           {row('Free to sell', <span style={{ color: p.free > 0 ? 'var(--teal)' : 'var(--rust)' }}>{Math.max(p.free, 0)}</span>)}
           {row('Next stock in', next)}
+          {p.lifecycle && row('Status', <ProductStatusPill status={p.lifecycle} />)}
         </div>
       </details>
     </div>
