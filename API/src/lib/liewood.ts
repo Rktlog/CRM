@@ -27,7 +27,7 @@ async function realReadPdf(pdf: Buffer): Promise<PdfTotals | null> {
     tools: [{ name: 'record_totals', description: 'Records the order number and totals printed on a Liewood order confirmation.', input_schema: { type: 'object', properties: {
       orderNo: field('The order number, like SO493681.'), totalUnits: field('The total quantity of units, as printed.'), totalAmount: field('The order total, exactly as printed, like 16.313,04.'), currency: field('The 3-letter currency, like EUR.'),
     }, required: ['orderNo', 'totalUnits', 'totalAmount', 'currency'] } }],
-    tool_choice: { type: 'tool', name: 'record_totals' },
+    tool_choice: { type: 'auto' },
     messages: [{ role: 'user', content: [
       { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pdf.toString('base64') } },
       { type: 'text', text: 'This is a Liewood order confirmation. Record its order number, total units, order total and currency with record_totals. Use null for anything not printed on it.' },
