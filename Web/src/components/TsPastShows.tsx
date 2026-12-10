@@ -5,7 +5,7 @@ import { fileToBase64, type Proposal } from '../lib/tsExtra';
 
 // Trade Shows page, managers only: choose one Excel workbook and every tab that lists a past show's orders becomes a past show for the Sales Comparison.
 // The same reader as "Load from the Excel workbook" on a show, but it is not tied to any show, so it never skips the most recent one. Nothing is saved until the manager has looked and pressed Save.
-type Saved = { saved: number; created: string[]; updated: string[]; skipped: string[] };
+type Saved = { saved: number; created: string[]; updated: string[]; skipped: string[]; ordersSaved?: number; ordersNote?: string | null };
 export default function TsPastShows({ onSaved }: { onSaved: () => void }) {
   const [busy, setBusy] = useState<'read' | 'save' | null>(null);
   const [p, setP] = useState<Proposal | null>(null);
@@ -38,7 +38,9 @@ export default function TsPastShows({ onSaved }: { onSaved: () => void }) {
         <div className="save-msg ok" role="status">
           Saved {done.saved} past {done.saved === 1 ? 'show' : 'shows'}{done.created.length ? `. New: ${done.created.join(', ')}` : ''}{done.updated.length ? `. Updated: ${done.updated.join(', ')}` : ''}.
           {done.skipped.length > 0 && <div>Left as they are, because Radar already has their real orders: {done.skipped.join(', ')}.</div>}
-          <div>See them in <a href="/trade-shows/compare">Compare shows</a>.</div>
+          {(done.ordersSaved ?? 0) > 0 && <div>{done.ordersSaved} orders were kept with them.</div>}
+          {done.ordersNote && <div>{done.ordersNote}</div>}
+          <div>See them in <a href="/trade-shows/compare">Compare shows</a>, or open one under Past shows below.</div>
         </div>
       )}
       {p && (
@@ -51,7 +53,7 @@ export default function TsPastShows({ onSaved }: { onSaved: () => void }) {
             <div className="panel-title" style={{ marginTop: 12 }}>Past shows ({p.oldShows.length})</div>
             {p.oldShows.map((s, i) => <div key={i} style={{ padding: '3px 0', fontSize: 14 }}>
               <input type="checkbox" checked={off[i] !== true} onChange={e => setOff(o => ({ ...o, [i]: !e.target.checked }))} style={{ marginRight: 8 }} />
-              <b>{s.name}</b> <span className="acct-region">{shortDay(s.startsOn)} · {s.days.length} days · {$(s.days.reduce((a, d) => a + d.sales, 0))} sales ex GST{s.bundles.length ? ` · ${s.bundles.length} bundles` : ''}</span></div>)}
+              <b>{s.name}</b> <span className="acct-region">{shortDay(s.startsOn)} · {s.days.length} days · {$(s.days.reduce((a, d) => a + d.sales, 0))} sales ex GST{s.bundles.length ? ` · ${s.bundles.length} bundles` : ''}{s.orders?.length ? ` · ${s.orders.length} orders` : ' · no order list found'}</span></div>)}
             <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
               <button type="button" className="btn" disabled={busy !== null} onClick={save}>{busy === 'save' ? 'Saving…' : 'Save what is ticked'}</button>
               <button type="button" className="btn secondary" disabled={busy !== null} onClick={() => setP(null)}>Cancel</button>

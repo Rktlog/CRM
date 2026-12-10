@@ -27,13 +27,22 @@ export type CompareShow = {
   totals: { sales: number; orders: number; averageOrder: number | null; newSales: number | null; newReturningSales: number | null; existingSales: number | null; newPct: number | null; paidPct: number | null; newSignedUp: number | null; newOrders: number | null; conversion: number | null; cost: number; returnOnCost: number | null; target: number | null; toTarget: number | null };
   vsPrevious: { sales: number | null; orders: number | null; previousName: string | null };
 };
+export type PastListItem = { id: string; name: string; startsOn: string; endsOn: string; orders: number; sales: number };
+export type PastProduct = { sku: string; name: string; brand: string | null; units: number; sales: number };
+export type PastShow = {
+  show: { id: string; name: string; startsOn: string; endsOn: string }; ready: boolean; note: string | null;
+  orders: { number: string; date: string | null; customer: string | null; accountId: string | null; state: string | null; kind: string | null; sheetTotal: number | null; status: string | null; inRadar: boolean }[];
+  matched: number; notInRadar: number; topByUnits: PastProduct[]; topBySales: PastProduct[]; topBrands: { brand: string; units: number; sales: number }[];
+  topCustomers: { accountId: string | null; name: string; orders: number; sales: number; kind: string | null }[];
+  approach: { accountId: string | null; name: string; state: string | null; kind: string | null; orders: number; sales: number; lastOrder: string | null; ordersSince: number }[];
+};
 export type CompareOption = { id: string; name: string; startsOn: string; history: boolean; group: string };
 export type Compare = { options: CompareOption[]; selectedIds: string[]; shows: CompareShow[] };
 export type OfferInput = Omit<Offer, 'id'>;
 export type Proposal = {
   sheetsRead: string[]; offers: OfferInput[]; appointments: Omit<Appointment, 'id' | 'accountName' | 'rep' | 'orders' | 'ordered' | 'accountId'>[]; checklist: { section: string; item: string }[];
   feedback: { general: string; pros: string; cons: string; improvements: string } | null;
-  oldShows: { name: string; series: string | null; startsOn: string; endsOn: string; days: Omit<CompareDay, 'n'>[]; bundles: { name: string; qty: number }[] }[]; notes: string[]; warnings: string[]; skippedRows: number;
+  oldShows: { name: string; sheet?: string | null; orders?: unknown[]; series: string | null; startsOn: string; endsOn: string; days: Omit<CompareDay, 'n'>[]; bundles: { name: string; qty: number }[] }[]; notes: string[]; warnings: string[]; skippedRows: number;
 };
 
 export const sel: CSSProperties = { padding: '7px 10px', border: '1px solid var(--line)', borderRadius: 3, font: 'inherit', fontSize: 15 };

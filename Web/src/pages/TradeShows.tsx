@@ -7,6 +7,7 @@ import TsPastShows from '../components/TsPastShows';
 import TsHidden from '../components/TsHidden';
 import { RevealBar, useReveal } from '../lib/reveal';
 import { $, errMsg, shortDay, type FollowUpItem, type Show } from '../lib/tradeshow';
+import type { PastListItem } from '../lib/tsExtra';
 
 // Trade Shows: every show, and the follow-ups from all of them (mine, the sales team's, or everyone's).
 const th: CSSProperties = { textAlign: 'left', fontSize: 13, color: 'var(--muted)', fontWeight: 500, padding: '8px 10px', borderBottom: '1px solid var(--line)', whiteSpace: 'nowrap' };
@@ -44,7 +45,8 @@ export default function TradeShows() {
   const [err, setErr] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [past, setPast] = useState(false);
-  const load = useCallback(() => { apiGet('/tradeshow/shows', { fresh: true }).then((d: { shows: Show[] }) => { setShows(d.shows); setErr(null); }).catch(e => setErr(errMsg(e))); }, []);
+  const [old, setOld] = useState<{ shows: PastListItem[]; ready: boolean } | null>(null);
+  const load = useCallback(() => { apiGet('/tradeshow/past-shows', { fresh: true }).then(setOld).catch(() => setOld(null)); apiGet('/tradeshow/shows', { fresh: true }).then((d: { shows: Show[] }) => { setShows(d.shows); setErr(null); }).catch(e => setErr(errMsg(e))); }, []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { setFu(null); apiGet(`/tradeshow/followups?who=${who}`, { fresh: true }).then((d: { followUps: FollowUpItem[] }) => setFu(d.followUps)).catch(e => setErr(errMsg(e))); }, [who]);
   const upcoming = (shows ?? []).filter(s => !s.archived), closed = (shows ?? []).filter(s => s.archived);
@@ -70,6 +72,22 @@ export default function TradeShows() {
         </div>
         {closed.length > 0 && <div className="acct-region" style={{ marginTop: 10, fontSize: 13 }}>Closed: {closed.map((s, i) => <span key={s.id}>{i ? ', ' : ''}<Link to={`/trade-shows/${s.id}`}>{s.name}</Link></span>)}</div>}
       </div>
+      {old && old.shows.length > 0 && (
+        <div className="section">
+          <div className="panel-title">Past shows</div>
+          <div className="acct-region" style={{ fontSize: 13, marginBottom: 8 }}>Open one to see every order, what sold best and who to approach for the next show.</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 12 }}>
+            {old.shows.map(s => (
+              <Link key={s.id} to={`/trade-shows/past/${s.id}`} className="card" style={{ marginBottom: 0, textDecoration: 'none', color: 'inherit', display: 'block' }}>
+                <div style={{ fontWeight: 600, fontSize: 15.5 }}>{s.name}</div>
+                <div className="acct-region" style={{ fontSize: 13, margin: '4px 0 8px' }}>{shortDay(s.startsOn)}{s.endsOn !== s.startsOn ? ` to ${shortDay(s.endsOn)}` : ''}</div>
+                <div style={{ fontSize: 13.5 }}>{s.orders ? `${s.orders} orders` : 'no order list yet'} · {$(s.sales)} sales ex GST</div>
+              </Link>
+            ))}
+          </div>
+          {!old.ready && <div className="acct-region" style={{ marginTop: 8, fontSize: 13 }}>Order lists are not switched on yet. Ask whoever looks after Radar to run tradeshow-history-orders.sql.</div>}
+        </div>
+      )}
       {isManager && <TsHidden />}
       <div className="section">
         <div style={{ display: 'flex', gap: 12, alignItems: 'baseline', flexWrap: 'wrap' }}>

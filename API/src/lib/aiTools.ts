@@ -9,6 +9,7 @@ import { chooseEta, incomingFor } from './eta';
 import { wholesalePrice } from './pricing';
 import { listStatuses, matchStatus } from './productStatuses';
 import { getComparison, showGroup } from './tradeshowExtra';
+import { getPastShow, listPastShows } from './tradeshowPast';
 
 // DEAR's description of each product, plain text, if the sync has saved one. A separate read so the lookup works before the column exists.
 async function productIncrements(skus: string[]): Promise<Map<string, number>> {
@@ -312,6 +313,11 @@ Give shows as parts of their names ("LIS Sydney", "Melbourne Aug 2026"); every s
     input_schema: { type: 'object', properties: { shows: { type: 'array', items: { type: 'string' }, description: 'Show names, or parts of names. Optional.' } } },
   },
   {
+    name: 'past_show_details',
+    description: `What sold at ONE past trade show, from the orders kept for it: the top 10 products (by units and by sales), top brands, top customers, and who ordered, with their orders since the show. Use it for "top selling products at LIS Sydney 2026", "who ordered at the show", "who should we approach for the next one". Give part of the show name ("LIS Sydney Feb 2026"). If more than one show matches, it lists them and you ask which. Sales are ex GST. Costs are never in it. If it says the order list is not set up, or the show has no order list, say so; do not guess.`,
+    input_schema: { type: 'object', properties: { show: { type: 'string', description: 'Part of the past show name, for example "Sydney Feb 2026".' } }, required: ['show'] },
+  },
+  {
     name: 'calculate',
     description: `Exact arithmetic. Use it for every calculation beyond a trivial one (totals, percentages, averages, growth, margins, GST, repayments, anything with several steps). Never work such numbers out yourself.
 Give a list of calculations, in order. Name a result (name) to use it in later ones. Each expression uses numbers, + - * / ^, brackets, a % after a number (12% is 0.12), pi and e, and these functions: abs, sqrt, pow, exp, ln, log (base 10), floor, ceil, trunc, round(x, decimals), mod, min, max, sum, count, mean (or avg), median, stdev (sample), stdevp, variance, pct(part, whole) as a percent, change(old, new) as a percent, cagr(start, end, years) as a fraction, pmt(rate, periods, amount), exgst(x), incgst(x), gst(x) for Australian GST at 10%.
@@ -554,6 +560,19 @@ export async function runTool(name: string, input: any, ctx: Ctx): Promise<strin
           bundlesSold: x.bundles.slice(0, 10), topStates: x.byState.slice(0, 6),
         }));
         return out({ note: 'Sales are ex GST. A show with no figures loaded shows zero days.', shows, allShows: first.options.slice(0, 40).map(o => ({ name: o.name, startsOn: o.startsOn, oldShow: o.history })) }, 20000);
+      }
+      case 'past_show_details': {
+        const w = String(input?.show ?? '').trim().toLowerCase();
+        const all = await listPastShows();
+        const hit = w ? all.shows.filter(s => s.name.toLowerCase().includes(w) || w.split(/\s+/).every((t: string) => s.name.toLowerCase().includes(t))) : [];
+        if (!hit.length) return out({ error: 'No past show matches that name.', pastShows: all.shows.map(s => ({ name: s.name, startsOn: s.startsOn, orders: s.orders })) });
+        if (hit.length > 1) return out({ note: 'More than one past show matches. Ask which one.', matches: hit.map(s => ({ name: s.name, startsOn: s.startsOn, orders: s.orders })) });
+        const p = await getPastShow(ctx.rep, hit[0]!.id);
+        if (!p.ready || !p.orders.length) return out({ show: p.show.name, note: p.note ?? 'This past show has no order list yet.' });
+        return out({ show: p.show.name, startsOn: p.show.startsOn, endsOn: p.show.endsOn, orders: p.orders.length, foundInRadar: p.matched, notFoundInRadar: p.notInRadar,
+          note: 'Sales are ex GST from DEAR order lines. Products of orders not found in Radar are not counted.',
+          topProductsByUnits: p.topByUnits, topProductsBySales: p.topBySales, topBrands: p.topBrands, topCustomers: p.topCustomers,
+          whoToApproach: p.approach.slice(0, 25).map(c => ({ name: c.name, state: c.state, newOrExisting: c.kind, ordersAtShow: c.orders, salesAtShow: c.sales, ordersSince: c.ordersSince, lastOrder: c.lastOrder })) }, 20000);
       }
       case 'calculate': {
         try { return out({ results: runCalculations(input?.calculations) }); }

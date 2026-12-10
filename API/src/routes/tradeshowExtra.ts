@@ -3,6 +3,7 @@ import * as ts from '../lib/tradeshow';
 import * as x from '../lib/tradeshowExtra';
 import * as ai from '../lib/tradeshowClaude';
 import * as badge from '../lib/tradeshowBadge';
+import { getPastShow, listPastShows } from '../lib/tradeshowPast';
 
 // Trade shows, part 2 (mounted next to the part 1 routes, under /tradeshow). Managers set up offers, freight rates and old shows; everyone signed in can use them at a show.
 //   GET /shows/:id/bundle-sales   packs sold per bundle and who bought them
@@ -15,6 +16,7 @@ import * as badge from '../lib/tradeshowBadge';
 //   POST /history-shows           PUT /shows/:id/history        old shows, for the comparison
 //   GET /compare?ids=a,b,c        the Sales Comparison: the shows ticked side by side (no ids: the newest show and the earlier runs of it)
 //   POST /shows/:id/import/read   an Excel file in (sent as text, JSON inside), what Claude found out    POST /shows/:id/import/save
+//   GET /past-shows  and  GET /past-shows/:id   past shows with their orders, top products, top customers and who to approach
 //   POST /past-shows/import/read  and /past-shows/import/save   one Excel file in, a past show for each tab of orders (Trade Shows page)
 //   POST /badge/read              { image (base64), mime }  a photo of a visitor badge in (sent as text, JSON inside), the printed words out, plus customers that look the same. Saves nothing; the photo is never kept.
 //   POST /ask                     { showId?, question, history? }  Ask Claude
@@ -66,6 +68,8 @@ r.get('/compare', h('comparison', async (q, s) => s.json(await x.getComparison(t
 
 r.post('/shows/:id/import/read', big, h('read workbook', async (q, s) => s.json(await ai.readWorkbook(rep(q), q.params.id, parse(q).file ?? {}))));
 r.post('/shows/:id/import/save', big, h('save workbook findings', async (q, s) => s.json(await ai.saveImport(rep(q), q.params.id, parse(q)))));
+r.get('/past-shows', h('list past shows', async (q, s) => s.json(await listPastShows())));
+r.get('/past-shows/:id', h('read a past show', async (q, s) => s.json(await getPastShow(rep(q), q.params.id))));
 r.post('/past-shows/import/read', big, h('read past shows', async (q, s) => s.json(await ai.readPastShows(rep(q), parse(q).file ?? {}))));
 r.post('/past-shows/import/save', big, h('save past shows', async (q, s) => s.json(await ai.savePastShows(rep(q), parse(q)))));
 r.post('/badge/read', express.text({ type: '*/*', limit: '8mb' }), h('read badge', async (q, s) => s.json(await badge.readBadge(rep(q), parse(q)))));
