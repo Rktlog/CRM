@@ -67,3 +67,6 @@ export async function postFull<T = any>(path: string, body: unknown): Promise<{ 
 
 /** How many SKUs are on a show's stand list, and in its "not for this show" list. */
 export type ShowLists = { ready: boolean; stand: number; hidden: number };
+
+/** The Rhino Rhino stockist sign-up page. A new customer fills it in themselves. */
+export const STOCKIST_FORM_URL = 'https://www.rhinorhino.com.au/welcome-to-rhino-rhino-stockist';

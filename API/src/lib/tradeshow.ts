@@ -360,6 +360,7 @@ export async function startOrder(rep: Rep, b: any): Promise<string> {
     const dref = dearReference(show.ref_name, day(o!.order_date)!);   // what sales type in DEAR; Radar's own adds the TS number
     await prisma.$queryRaw`update crm.ts_orders set dear_reference = ${dref}, reference = ${`${dref} ${o!.number}`} where id = ${o!.id}::uuid`;
     if (acct.isNew) await addSystemLog(o!.id, null, rep.id, 'New customer added at the show.');
+    if (acct.isNew && b?.newCustomer?.stockistFormGiven === true) await addSystemLog(o!.id, null, rep.id, STOCKIST_NOTE);   // given out on the New customer screen, before the order existed
     return o!.id;
   });
 }
@@ -524,7 +525,7 @@ export async function sendAmendment(rep: Rep, id: unknown, d: { alert: typeof se
   });
 }
 /** The stockist sign-up page on the Rhino Rhino site. A new customer fills it in themselves (business, ABN, addresses, terms, signature). Radar cannot read it, so Radar only notes that the rep gave it out. */
-export const STOCKIST_FORM_URL = process.env.STOCKIST_FORM_URL?.trim() || 'https://www.rhinorhino.com.au/welcome-to-rhino-rhino-stockist';
+export const STOCKIST_FORM_URL = 'https://www.rhinorhino.com.au/welcome-to-rhino-rhino-stockist';
 const STOCKIST_NOTE = 'Stockist sign-up form given to the customer at the show.';
 export async function stockistFormGiven(rep: Rep, id: unknown): Promise<void> {
   const oid = idOk(id, 'That order');
