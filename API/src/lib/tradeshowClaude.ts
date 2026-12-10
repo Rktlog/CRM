@@ -80,7 +80,7 @@ Sales are ex GST. If a sheet gives totals including GST, divide by 1.1 and say s
 
 export type Proposal = { sheetsRead: string[]; offers: OfferInput[]; appointments: AppointmentInput[]; checklist: { section: string; item: string }[]; feedback: { general: string; pros: string; cons: string; improvements: string } | null;
   oldShows: { name: string; series: string | null; startsOn: string; endsOn: string; days: HistoryDay[]; bundles: { name: string; qty: number }[] }[]; notes: string[]; warnings: string[]; skippedRows: number };
-const CAP_SHEET = 14_000, CAP_TOTAL = 110_000;
+const CAP_SHEET = 14_000;
 
 /** Upload in, proposal out. Managers only. Takes two calls to Claude: which tabs matter, then what is in them. */
 export async function readWorkbook(rep: Rep, showId: unknown, file: { name?: unknown; data?: unknown }, pastOnly = false): Promise<Proposal> {
@@ -110,9 +110,12 @@ export async function readWorkbook(rep: Rep, showId: unknown, file: { name?: unk
     const chosen = [...new Set((pastOnly ? ['oldShows'] : ['offers', 'appointments', 'checklist', 'feedback', 'oldShows']).flatMap(k => (Array.isArray(pick.input?.[k]) ? pick.input[k] : []) as string[]))].filter(n => names.has(n)).slice(0, pastOnly ? 10 : 6);
     if (!chosen.length) return { sheetsRead: [], offers: [], appointments: [], checklist: [], feedback: null, oldShows: [], notes: ['Claude did not find a tab with offers, appointments, a checklist, feedback or past sales in this file.'], warnings: [], skippedRows };
     // 2. read them
-    let used = 0;
-    const body = chosen.map(n => { const s = sheets.find(x => x.name === n)!; const t = cut(s.text, Math.min(CAP_SHEET, CAP_TOTAL - used)); used += t.length; return `=== TAB "${n}" (${s.rows} rows${t.length < s.text.length ? ', cut short' : ''}) ===\n${t}`; }).join('\n\n');
-    const got = await callTool(SYSTEM, `${ctx}\n\nRead these tabs and save what you find with save_findings.\n\n${body}`, { name: 'save_findings', description: 'Everything found in the tabs, ready to load into Radar.', input_schema: FINDINGS_SCHEMA }, 12_000);
+    // Two tabs per call, all calls at once: one call with every tab ran out of room for its answer (a day-by-day answer for several shows is long).
+    const tabText = (n: string) => { const s = sheets.find(x => x.name === n)!; const t = cut(s.text, CAP_SHEET); return `=== TAB "${n}" (${s.rows} rows${t.length < s.text.length ? ', cut short' : ''}) ===\n${t}`; };
+    const groups: string[][] = []; for (let i = 0; i < chosen.length; i += 2) groups.push(chosen.slice(i, i + 2));
+    const parts = await Promise.all(groups.map(g => callTool(SYSTEM, `${ctx}\n\nRead these tabs and save what you find with save_findings. Keep every note to one short sentence, and give at most 5 notes.\n\n${g.map(tabText).join('\n\n')}`, { name: 'save_findings', description: 'Everything found in the tabs, ready to load into Radar.', input_schema: FINDINGS_SCHEMA }, 16_000)));
+    const arr = (k: string) => parts.flatMap(x => (Array.isArray(x.input?.[k]) ? x.input[k] : []));
+    const got = { input: { offers: arr('offers'), appointments: arr('appointments'), checklist: arr('checklist'), oldShows: arr('oldShows'), notes: arr('notes'), feedback: parts.map(x => x.input?.feedback).find(f => f && typeof f === 'object') }, inTok: parts.reduce((t, x) => t + x.inTok, 0), outTok: parts.reduce((t, x) => t + x.outTok, 0) };
     usage = { inTok: usage.inTok + got.inTok, outTok: usage.outTok + got.outTok };
     void prisma.$executeRaw`insert into crm.ai_usage (rep_id, feature, model, input_tokens, output_tokens) values (${rep.id}::uuid, 'tradeshow_import', ${smartModel()}, ${usage.inTok}, ${usage.outTok})`.catch(() => {});
     return await toProposal(got.input, chosen, skippedRows);
