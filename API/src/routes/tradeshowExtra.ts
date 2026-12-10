@@ -5,6 +5,7 @@ import * as ai from '../lib/tradeshowClaude';
 import * as badge from '../lib/tradeshowBadge';
 
 // Trade shows, part 2 (mounted next to the part 1 routes, under /tradeshow). Managers set up offers, freight rates and old shows; everyone signed in can use them at a show.
+//   GET /shows/:id/bundle-sales   packs sold per bundle and who bought them
 //   GET/POST /shows/:id/offers    PATCH/DELETE /shows/:id/offers/:oid    POST /shows/:id/offers/copy { fromShowId }
 //   GET/PUT/DELETE /freight       the freight rates (the team's calculator), editable, with a reset
 //   GET /shows/:id/queue          payments, and the orders still to be entered in DEAR (with DEAR orders that look like them)    POST /orders/:id/reject-match { dearId }
@@ -29,6 +30,7 @@ const parse = (req: any) => { try { return typeof req.body === 'string' && req.b
 
 const r = tradeshowExtraRouter;
 r.get('/shows/:id/offers', h('offers', async (q, s) => s.json({ offers: await x.listOffers(q.params.id) })));
+r.get('/shows/:id/bundle-sales', h('bundle sales', async (q, s) => s.json({ bundles: await x.bundleSales(q.params.id) })));
 r.post('/shows/:id/offers', h('new offer', async (q, s) => s.status(201).json({ id: await x.saveOffer(rep(q), q.params.id, q.body) })));
 r.post('/shows/:id/offers/copy', h('copy offers', async (q, s) => s.json({ copied: await x.copyOffers(rep(q), q.params.id, q.body?.fromShowId) })));
 r.patch('/shows/:id/offers/:oid', h('save offer', async (q, s) => s.json({ id: await x.saveOffer(rep(q), q.params.id, q.body, q.params.oid) })));

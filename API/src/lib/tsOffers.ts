@@ -24,7 +24,7 @@ const skuOf = (s: string | null | undefined) => String(s ?? '').trim().toUpperCa
 /** Two discounts on one line (an offer, then the manager's): 10% then 10% is 19%. DEAR takes a % to 2 decimals. */
 export const combinePct = (a: number, b: number) => (a >= 100 || b >= 100 ? 100 : Math.round((100 - ((100 - (a || 0)) * (100 - (b || 0))) / 100) * 100) / 100);
 
-const inScope = (o: Offer, l: { sku: string; brand: string | null }) => o.skus.some(s => skuOf(s) === skuOf(l.sku)) || o.brands.some(b => same(b, l.brand));
+export const inScope = (o: Offer, l: { sku: string; brand: string | null }) => o.skus.some(s => skuOf(s) === skuOf(l.sku)) || o.brands.some(b => same(b, l.brand));
 
 /**
  * Works out which offers apply to the lines as they stand. Lines come in as the person wrote them (normal lines, and bundle lines that carry

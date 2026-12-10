@@ -81,7 +81,6 @@ export default function TradeShow() {
       {!s.archived && !starting && (
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 18 }}>
           <button type="button" className="btn" onClick={() => open('order')}>New order</button>
-          <button type="button" className="btn secondary" onClick={() => open('quote')}>New quote</button>
           <button type="button" className="btn secondary" onClick={() => open('lead')}>New lead</button>
           <button type="button" className="btn secondary" onClick={() => setScanning(true)}>Scan badge</button>
         </div>

@@ -40,6 +40,26 @@ export async function parseOffer(b: any): Promise<OfferInput> {
   }
   return o;
 }
+/** Bundles sold at one show: whole packs by bundle, and who bought them. Counts orders that have been sent (not quotes or drafts), the same as the show comparison. */
+export type BundleSale = { offerId: string; name: string; packs: number; value: number; buyers: { orderId: string; number: string; customer: string; rep: string | null; day: string | null; packs: number }[] };
+export async function bundleSales(showId: unknown): Promise<BundleSale[]> {
+  const sid = idOk(showId, 'That show');
+  return guard(async () => {
+    const offers = (await loadOffers(sid)).filter(o => o.kind === 'bundle' && o.items.length);
+    if (!offers.length) return [];
+    const orders = (await linkedOrders(`ol.show_id = $1::uuid and ol.status = 'sent' and ol.kind = 'order' order by ol.created_at`, sid)) as any[];
+    const lines = await linesOf(orders.map(o => o.id));
+    return offers.map(b => {
+      const buyers: BundleSale['buyers'] = []; let value = 0;
+      for (const o of orders) {
+        const mine = (lines.get(o.id) ?? []).filter(l => l.line_kind === 'bundle' && l.offer_id === b.id);
+        const n = Math.min(...b.items.map(it => Math.floor(mine.filter(l => l.sku.toUpperCase() === it.sku.toUpperCase()).reduce((q, l) => q + l.qty, 0) / it.qty)));
+        if (n > 0) { buyers.push({ orderId: o.id, number: o.number, customer: o.customer, rep: o.rep_name ?? null, day: day(o.order_date), packs: n }); value += n * (b.bundlePrice ?? 0); }
+      }
+      return { offerId: b.id, name: b.name, packs: buyers.reduce((q, x) => q + x.packs, 0), value: Math.round(value * 100) / 100, buyers };
+    });
+  });
+}
 export async function listOffers(showId: unknown): Promise<Offer[]> { return guard(() => loadOffers(idOk(showId, 'That show'))); }
 async function saveOfferNow(rep: Rep, showId: unknown, b: any, id?: unknown): Promise<string> {
   mustManage(rep, 'set up offers');

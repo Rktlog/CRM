@@ -104,3 +104,15 @@ export function Facts({ p, compact = false }: { p: Pick<Product, 'price' | 'free
     </div>
   );
 }
+
+/** A small dot before the product name: green = in stock, red = none, with yellow for "more coming" (green/yellow = in stock and more coming, red/yellow = none, more coming).
+ *  No numbers, so someone looking over the rep's shoulder does not see stock levels. */
+export function stockDot(p: Pick<Product, 'free' | 'incoming' | 'eta'>): { colours: string; label: string } {
+  const inStock = p.free > 0, coming = !!p.incoming || !!p.eta;
+  return { colours: inStock ? (coming ? 'green/yellow' : 'green') : coming ? 'red/yellow' : 'red', label: inStock ? (coming ? 'In stock, more coming' : 'In stock') : coming ? 'No stock, more coming' : 'No stock' };
+}
+export function StockDot({ p }: { p: Pick<Product, 'free' | 'incoming' | 'eta'> }) {
+  const d = stockDot(p), first = d.colours.startsWith('green') ? '#2e9d5b' : '#d64545';
+  const bg = d.colours.includes('/') ? `linear-gradient(90deg, ${first} 50%, #f2b705 50%)` : first;
+  return <span role="img" aria-label={d.label} title={d.label} style={{ display: 'inline-block', width: 11, height: 11, borderRadius: '50%', background: bg, marginRight: 6, verticalAlign: 'baseline', flex: 'none' }} />;
+}

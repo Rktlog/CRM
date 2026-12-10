@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { apiDelete, apiGet, apiPatch, apiPost } from '../lib/api';
 import { $, errMsg, shortDay, type Show } from '../lib/tradeshow';
 import type { Offer } from '../lib/tsOffers';
@@ -8,6 +9,7 @@ import TsFreightRates from './TsFreightRates';
 
 // A show's offers: percent off (end of life and other discounts), bundles, and bonus packs. They are applied while orders are taken. Managers set them up;
 // everyone can see what is on, so the stand knows the deals. The Excel reader loads them from the team's workbook.
+type BundleSale = { offerId: string; name: string; packs: number; value: number; buyers: { orderId: string; number: string; customer: string; rep: string | null; day: string | null; packs: number }[] };
 type Draft = { id?: string; kind: Offer['kind']; name: string; pct: string; brands: string; skus: string; threshold: string; repeat: boolean; items: { sku: string; qty: string }[]; bundlePrice: string; payBy: string; notes: string; active: boolean };
 const blank = (kind: Offer['kind']): Draft => ({ kind, name: '', pct: '', brands: '', skus: '', threshold: '', repeat: false, items: [{ sku: '', qty: '1' }], bundlePrice: '', payBy: '', notes: '', active: true });
 const draftOf = (o: Offer): Draft => ({ id: o.id, kind: o.kind, name: o.name, pct: o.pct ? String(o.pct) : '', brands: o.brands.join(', '), skus: o.skus.join(', '), threshold: o.threshold ? String(o.threshold) : '', repeat: o.repeat,
@@ -19,6 +21,8 @@ const describe = (o: Offer) => o.kind === 'pct' ? `${o.pct}% off ${[...o.brands,
 
 export default function TsOffers({ showId, isManager }: { showId: string; isManager: boolean }) {
   const [offers, setOffers] = useState<Offer[] | null>(null);
+  const [sales, setSales] = useState<BundleSale[]>([]);
+  const [open, setOpen] = useState<string | null>(null);
   const [d, setD] = useState<Draft | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -27,6 +31,7 @@ export default function TsOffers({ showId, isManager }: { showId: string; isMana
   const [from, setFrom] = useState('');
   const load = useCallback(() => { apiGet(`/tradeshow/shows/${showId}/offers`, { fresh: true }).then((x: { offers: Offer[] }) => { setOffers(x.offers); setErr(null); }).catch(e => setErr(errMsg(e))); }, [showId]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { apiGet(`/tradeshow/shows/${showId}/bundle-sales`, { fresh: true }).then((x: { bundles: BundleSale[] }) => setSales(x.bundles)).catch(() => setSales([])); }, [showId]);
   useEffect(() => { if (isManager) apiGet('/tradeshow/shows').then((x: { shows: Show[] }) => setShows(x.shows.filter(s => s.id !== showId))).catch(() => {}); }, [isManager, showId]);
 
   async function save() {
@@ -102,7 +107,16 @@ export default function TsOffers({ showId, isManager }: { showId: string; isMana
             <tbody>{offers.map(o => (
               <tr key={o.id} style={{ opacity: o.active ? 1 : 0.55 }}>
                 <td style={td}><b>{o.name}</b><div className="acct-region" style={{ fontSize: 12.5 }}>{KIND[o.kind]}{o.active ? '' : ' · switched off'}</div></td>
-                <td style={td}>{describe(o)}{o.notes && <div className="acct-region" style={{ fontSize: 12.5 }}>{o.notes}</div>}</td>
+                <td style={td}>{describe(o)}{o.notes && <div className="acct-region" style={{ fontSize: 12.5 }}>{o.notes}</div>}
+                  {o.kind === 'bundle' && (() => {
+                    const b = sales.find(x => x.offerId === o.id);
+                    if (!b || b.packs === 0) return <div className="acct-region" style={{ fontSize: 12.5, marginTop: 4 }}>None sold yet</div>;
+                    return <div style={{ marginTop: 4, fontSize: 13 }}>
+                      <button type="button" className="link-btn" onClick={() => setOpen(open === o.id ? null : o.id)}><b>{b.packs} {b.packs === 1 ? 'pack' : 'packs'} sold</b> ({$(b.value)}) to {b.buyers.length} {b.buyers.length === 1 ? 'order' : 'orders'}</button>
+                      {open === o.id && <div style={{ marginTop: 4, display: 'grid', gap: 2 }}>{b.buyers.map(x => <div key={x.orderId}><Link to={`/trade-shows/orders/${x.orderId}`}>{x.number}</Link> {x.customer}: {x.packs} {x.packs === 1 ? 'pack' : 'packs'}{x.day ? `, ${shortDay(x.day)}` : ''}{x.rep ? ` (${x.rep})` : ''}</div>)}</div>}
+                    </div>;
+                  })()}
+                </td>
                 <td style={{ ...td, whiteSpace: 'nowrap' }}>{o.payBy ? shortDay(o.payBy) : ''}</td>
                 {isManager && <td style={{ ...td, whiteSpace: 'nowrap' }}><button type="button" className="link-btn" onClick={() => { setD(draftOf(o)); setErr(null); }}>Edit</button> · <button type="button" className="link-btn" onClick={() => toggle(o)}>{o.active ? 'Switch off' : 'Switch on'}</button> · <button type="button" className="link-btn" style={{ color: 'var(--rust)' }} onClick={() => remove(o)}>Delete</button></td>}
               </tr>

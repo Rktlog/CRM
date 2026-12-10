@@ -7,7 +7,8 @@ import { wholesalePrice, retailPrice } from './pricing';
 import { getHidden } from './tsHidden';
 import * as lists from './tsShowLists';
 import * as hand from './tsHandoff';
-import { autoFreight, chargeSkus, dearReference, orderPlus, withOffers, writeLines } from './tradeshowOrderPlus';
+import { autoFreight, chargeSkus, dearReference, loadOffersCached, orderPlus, withOffers, writeLines } from './tradeshowOrderPlus';
+import { inScope, type Offer } from './tsOffers';
 import {
   TsError, cleanReference, splitColour, cleanText, dearCsv, defaultReference, firstFollowUp, followUpsClosed, gstRateFor, holdsStock, incrementProblem, nameKey, orderStage,
   parseDay, parseDiscount, plusDays, parseNewCustomer, phoneKey, QUOTE_STAGE, round2, salesEmail, STAGE_LABEL, stockView, totals, type DearLink, type Discount, type OrderStage,
@@ -48,7 +49,7 @@ const dearOf = (o: Linked): DearLink => (o.dear_id ? { number: o.dear_number!, s
 const stageOf = (o: Linked): OrderStage => orderStage(o.status, dearOf(o));
 
 // ---------- products and stock ----------
-export type ProductHit = { onStand?: boolean; sku: string; name: string; brand: string | null; price: number | null; retail: number | null; increment: number | null; image: string | null; status: string | null; available: number; pending: number; free: number; incoming: { qty: number; date: string | null; po: string | null } | null; eta: string | null };
+export type ProductHit = { onStand?: boolean; sku: string; name: string; brand: string | null; price: number | null; retail: number | null; increment: number | null; image: string | null; status: string | null; available: number; pending: number; free: number; incoming: { qty: number; date: string | null; po: string | null } | null; eta: string | null; lifecycle?: string | null; offer?: { name: string; pct: number } | null; bundles?: string[] };
 /** Units on trade show orders that DEAR has not allocated yet, by SKU (sent orders not yet confirmed in DEAR). */
 // What other orders have already taken is the slowest part of every stock figure. For screens that only SHOW stock (search, other colours, the range) the answer
 // is kept for 15 seconds, so several reps looking at the same products do not each make the database do it again. Saving an order always asks fresh.
@@ -77,7 +78,7 @@ async function stockFacts(skus: string[], exceptOrder: string | null = null, fre
   const up = [...new Set(skus.map(s => s.toUpperCase()))];
   // the four lookups are independent, so they run together (one wait instead of four)
   const [prods, dearEtaRows, pos, pending] = up.length ? await Promise.all([
-    prisma.$queryRaw<any[]>`select sku, name, brand, status, available, prices, order_increment, image_url, to_char(eta, 'DD Mon YYYY') as eta from crm.products where upper(sku) = any(${up}::text[])`,
+    prisma.$queryRaw<any[]>`select sku, name, brand, status, lifecycle, available, prices, order_increment, image_url, to_char(eta, 'DD Mon YYYY') as eta from crm.products where upper(sku) = any(${up}::text[])`,
     prisma.$queryRaw<{ sku: string; e: string | null }[]>`select upper(sku) as sku, dear_eta as e from crm.products where upper(sku) = any(${up}::text[]) and dear_eta is not null`.catch(() => [] as { sku: string; e: string | null }[]),   // product-eta.sql not run
     prisma.$queryRaw<{ sku: string; qty: number; due: Date | null; po: string | null }[]>`
       select upper(pl.sku) as sku, (pl.quantity_ordered - pl.quantity_received)::float8 as qty, p.required_by as due, p.number as po
@@ -92,7 +93,7 @@ async function stockFacts(skus: string[], exceptOrder: string | null = null, fre
   for (const p of pos) if (!incoming.has(p.sku)) incoming.set(p.sku, { qty: Math.round(p.qty), date: p.due ? new Date(p.due).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }) : null, po: p.po });
   return new Map(prods.map(p => {
     const k = String(p.sku).toUpperCase(), avail = Math.floor(Number(p.available) || 0), pend = pending.get(k) ?? 0;
-    const hit: ProductHit = { sku: p.sku, name: p.name, brand: p.brand, price: wholesalePrice(p.prices), retail: retailPrice(p.prices), increment: p.order_increment ?? null, image: p.image_url ?? null, status: p.status,
+    const hit: ProductHit = { sku: p.sku, name: p.name, brand: p.brand, price: wholesalePrice(p.prices), retail: retailPrice(p.prices), increment: p.order_increment ?? null, image: p.image_url ?? null, status: p.status, lifecycle: p.lifecycle ?? null,
       available: avail, pending: pend, free: avail - pend, incoming: incoming.get(k) ?? null, eta: dearEta.get(k) ?? p.eta ?? null };
     return [k, hit] as [string, ProductHit];
   }));
@@ -124,14 +125,47 @@ export async function searchProducts(q: unknown, showId?: unknown): Promise<Prod
 /** One brand's products with pictures, price and stock, for showing a customer the range (and comparing). With no brand it gives just the list of brands. */
 const brandCache: { at: number; v: number; list: { brand: string; n: number }[] } = { at: 0, v: -1, list: [] };
 const RANGE_PAGE = 60;
+/** Product status words (EOL, New, ...), kept for 10 minutes. A search word that is a status ("eol") finds the products in that status instead of looking in names. */
+const statusCache: { at: number; list: { key: string; label: string }[] } = { at: 0, list: [] };
+async function statusWords(): Promise<{ key: string; label: string }[]> {
+  if (Date.now() - statusCache.at < 600_000) return statusCache.list;
+  try { statusCache.list = await prisma.$queryRaw<{ key: string; label: string }[]>`select key, label from crm.product_statuses`; } catch { statusCache.list = []; }
+  statusCache.at = Date.now();
+  return statusCache.list;
+}
+const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+/** Splits a search into status words and everything else. "eol miffy" is the EOL products that say miffy; "preorder only" is one status. */
+export function splitStatusSearch(q: string, statuses: { key: string; label: string }[]): { statuses: string[]; rest: string } {
+  const whole = norm(q), hit = statuses.find(s => norm(s.key) === whole || norm(s.label) === whole);
+  if (hit) return { statuses: [hit.key], rest: '' };
+  const found = new Set<string>(), rest: string[] = [];
+  for (const w of q.split(/[\s,;]+/).filter(Boolean)) {
+    const s = statuses.find(x => norm(x.key) === norm(w) || norm(x.label) === norm(w));
+    if (s) found.add(s.key); else rest.push(w);
+  }
+  return { statuses: [...found], rest: rest.join(' ') };
+}
+/** What an offer does to one product: the best percent off that covers it, and the bundles it is part of. */
+export function offerFor(p: { sku: string; brand: string | null }, offers: Offer[]): { offer: { name: string; pct: number } | null; bundles: string[] } {
+  let best: Offer | null = null;
+  for (const o of offers) if (o.active && o.kind === 'pct' && (o.pct ?? 0) > 0 && inScope(o, p) && (!best || (o.pct ?? 0) > (best.pct ?? 0))) best = o;
+  return { offer: best ? { name: best.name, pct: best.pct! } : null, bundles: offers.filter(o => o.active && o.kind === 'bundle' && o.items.some(i => i.sku.toUpperCase() === p.sku.toUpperCase())).map(o => o.name) };
+}
 /** The Show range. With no brand and no search it is the list of products on the show's stand (if the show has one); with a brand it is that brand; a search looks through everything.
+ *  A status word in the search ("eol") lists that status. `sort` = 'discount' puts the biggest percent off first.
  *  `offset` pages through a long list: it asks for one more than a page, so `more` says whether there is another page. */
-export async function productRange(brandIn: unknown, showId?: unknown, qIn?: unknown, offsetIn?: unknown): Promise<{ brands: { brand: string; n: number }[]; standCount: number; standSkus: string[]; more: boolean; products: ProductHit[] }> {
-  const brand = String(brandIn ?? '').trim().slice(0, 80), q = String(qIn ?? '').trim().slice(0, 60);
+export async function productRange(brandIn: unknown, showId?: unknown, qIn?: unknown, offsetIn?: unknown, sortIn?: unknown): Promise<{ brands: { brand: string; n: number }[]; standCount: number; standSkus: string[]; more: boolean; products: ProductHit[] }> {
+  const brand = String(brandIn ?? '').trim().slice(0, 80), q = String(qIn ?? '').trim().slice(0, 60), byDiscount = sortIn === 'discount';
   const offset = Math.min(Math.max(Math.floor(Number(offsetIn)) || 0, 0), 5000);
-  const ctx = await showContext(showId), hid = ctx.hid;
+  const sidOk = typeof showId === 'string' && UUID.test(showId) ? showId : null;
+  // all three are independent (and warm after the first look), so they cost one wait together
+  const [ctx, offers, stats] = await Promise.all([showContext(showId), sidOk ? loadOffersCached(sidOk).catch(() => [] as Offer[]) : Promise.resolve([] as Offer[]), q ? statusWords() : Promise.resolve([])]);
+  const hid = ctx.hid;
+  const sp = q ? splitStatusSearch(q, stats) : { statuses: [] as string[], rest: '' };
   const standView = !brand && !q && ctx.standSkus.size > 0;   // the first thing a rep sees: what is on the stand
-  const words = wordLikes(q);
+  const words = wordLikes(sp.rest);
+  const live = offers.filter(o => o.active && o.kind === 'pct' && (o.pct ?? 0) > 0);
+  const pctJson = JSON.stringify(live.map(o => ({ pct: o.pct, brands: o.brands.map(b => b.trim().toLowerCase()), skus: o.skus.map(x => x.trim().toUpperCase()) })));
   const [brands, rows] = await Promise.all([
     Date.now() - brandCache.at < 600_000 && brandCache.list.length && brandCache.v === hid.v ? Promise.resolve(brandCache.list)
       : prisma.$queryRaw<{ brand: string; n: number }[]>`select brand, count(*)::int as n from crm.products where brand is not null and btrim(brand) <> '' and coalesce(status, '') not in ('Deprecated') and coalesce(lifecycle, '') <> 'discontinued'
@@ -141,11 +175,13 @@ export async function productRange(brandIn: unknown, showId?: unknown, qIn?: unk
       and coalesce(lower(brand), '') <> all(${hid.brandsLower}::text[]) and upper(sku) <> all(${ctx.skusHidden}::text[])
       and (${!standView} or upper(sku) = any(${[...ctx.standSkus]}::text[]))
       and (${brand} = '' or lower(brand) = lower(${brand})) and not exists (select 1 from unnest(${words}::text[]) w where not (coalesce(name, '') ilike w or coalesce(sku, '') ilike w or coalesce(brand, '') ilike w))
-      order by name, sku limit ${RANGE_PAGE + 1} offset ${offset}` : Promise.resolve([] as { sku: string }[]),
+      and (${sp.statuses.length === 0} or lifecycle = any(${sp.statuses}::text[]))
+      order by (case when ${byDiscount}::boolean then (select max(o.pct) from jsonb_to_recordset(${pctJson}::jsonb) as o(pct float8, brands text[], skus text[]) where upper(sku) = any(o.skus) or lower(coalesce(brand, '')) = any(o.brands)) end) desc nulls last, name, sku
+      limit ${RANGE_PAGE + 1} offset ${offset}` : Promise.resolve([] as { sku: string }[]),
   ]);
   const more = rows.length > RANGE_PAGE, page = rows.slice(0, RANGE_PAGE);
   const facts = page.length ? await guard(() => stockFacts(page.map(r => r.sku))) : new Map<string, ProductHit>();
-  const products = page.map(r => facts.get(r.sku.toUpperCase())!).filter(Boolean);
+  const products = page.map(r => facts.get(r.sku.toUpperCase())!).filter(Boolean).map(h => ({ ...h, ...offerFor(h, offers) }));
   return { brands, standCount: ctx.standSkus.size, standSkus: ctx.sid ? products.filter(p => ctx.onStand(p.sku)).map(p => p.sku) : [], more, products };
 }
 
