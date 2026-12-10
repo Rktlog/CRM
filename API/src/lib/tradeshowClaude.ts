@@ -12,6 +12,7 @@ import { cleanText, parseDay, TsError } from './tradeshowCore';
 import { createHistoryShow, getChecklist, getComparison, getFeedback, listAppointments, parseAppointment, parseHistory, parseOffer, saveAppointment, saveFeedback, saveHistory, saveOffer, addChecklistItems, getQueue, type HistoryDay, type OfferInput, type AppointmentInput } from './tradeshowExtra';
 import { getShow, type Rep } from './tradeshow';
 import { loadOffers } from './tradeshowOrderPlus';
+import { cleanOrders, ordersOfTab, savePastOrders, type PastOrder } from './tradeshowPast';
 
 const isManager = (r: Rep) => r.role === 'manager';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -50,7 +51,7 @@ const FINDINGS_SCHEMA = { type: 'object', properties: {
   checklist: { type: 'array', items: { type: 'object', properties: { section: { type: 'string' }, item: { type: 'string' } }, required: ['item'] } },
   feedback: { type: 'object', properties: { general: { type: 'string' }, pros: { type: 'string' }, cons: { type: 'string' }, improvements: { type: 'string' } } },
   oldShows: { type: 'array', description: 'Past shows with sales figures by day (for the year-on-year comparison)', items: { type: 'object', properties: {
-    name: { type: 'string', description: 'for example LIS Sydney Feb 2025' }, series: { type: 'string', description: 'the show without the year, for example LIS Sydney' }, startsOn: { type: 'string' }, endsOn: { type: 'string' },
+    name: { type: 'string', description: 'for example LIS Sydney Feb 2025' }, sheet: { type: 'string', description: 'the exact tab name this show was read from' }, series: { type: 'string', description: 'the show without the year, for example LIS Sydney' }, startsOn: { type: 'string' }, endsOn: { type: 'string' },
     days: { type: 'array', items: { type: 'object', properties: { day: { type: 'string', description: 'YYYY-MM-DD' }, sales: { type: 'number', description: 'sales ex GST that day' }, orders: { type: 'integer' }, newSales: { type: 'number' }, newReturningSales: { type: 'number' }, existingSales: { type: 'number' }, newStockists: { type: 'integer' }, newOrders: { type: 'integer' }, paidPct: { type: 'number', description: '0 to 100' } }, required: ['day', 'sales', 'orders'] } },
     bundles: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, qty: { type: 'integer' } }, required: ['name', 'qty'] } } }, required: ['name', 'startsOn', 'endsOn', 'days'] } },
   notes: { type: 'array', items: { type: 'string' }, description: 'Anything that was unclear, missing or looked wrong. Be specific (tab and row).' },
@@ -79,7 +80,7 @@ Offers: a % off a brand or a list of SKUs is kind "pct" (one offer per % rate; p
 Sales are ex GST. If a sheet gives totals including GST, divide by 1.1 and say so in notes. Do not include a person's login, password, bank or card details anywhere.`;
 
 export type Proposal = { sheetsRead: string[]; offers: OfferInput[]; appointments: AppointmentInput[]; checklist: { section: string; item: string }[]; feedback: { general: string; pros: string; cons: string; improvements: string } | null;
-  oldShows: { name: string; series: string | null; startsOn: string; endsOn: string; days: HistoryDay[]; bundles: { name: string; qty: number }[] }[]; notes: string[]; warnings: string[]; skippedRows: number };
+  oldShows: { name: string; sheet: string | null; orders: PastOrder[]; series: string | null; startsOn: string; endsOn: string; days: HistoryDay[]; bundles: { name: string; qty: number }[] }[]; notes: string[]; warnings: string[]; skippedRows: number };
 const CAP_SHEET = 14_000;
 
 /** Upload in, proposal out. Managers only. Takes two calls to Claude: which tabs matter, then what is in them. */
@@ -118,6 +119,11 @@ export async function readWorkbook(rep: Rep, showId: unknown, file: { name?: unk
     const got = { input: { offers: arr('offers'), appointments: arr('appointments'), checklist: arr('checklist'), oldShows: arr('oldShows'), notes: arr('notes'), feedback: parts.map(x => x.input?.feedback).find(f => f && typeof f === 'object') }, inTok: parts.reduce((t, x) => t + x.inTok, 0), outTok: parts.reduce((t, x) => t + x.outTok, 0) };
     usage = { inTok: usage.inTok + got.inTok, outTok: usage.outTok + got.outTok };
     void prisma.$executeRaw`insert into crm.ai_usage (rep_id, feature, model, input_tokens, output_tokens) values (${rep.id}::uuid, 'tradeshow_import', ${smartModel()}, ${usage.inTok}, ${usage.outTok})`.catch(() => {});
+    // The order rows are read by code from the same tabs (never by Claude), and kept with each show.
+    if (pastOnly) {
+      const shows = got.input.oldShows as any[];
+      for (const o of shows) { const tab = typeof o?.sheet === 'string' ? o.sheet : shows.length === 1 && chosen.length === 1 ? chosen[0] : ''; o.orders = tab ? ordersOfTab(buf, tab) : []; }
+    }
     return await toProposal(got.input, chosen, skippedRows);
   } catch (e) {
     if (e instanceof TsError) throw e;
@@ -133,7 +139,7 @@ export async function toProposal(f: any, sheetsRead: string[], skippedRows = 0):
   const fb = f?.feedback && typeof f.feedback === 'object' ? { general: cleanText(f.feedback.general, 6000) ?? '', pros: cleanText(f.feedback.pros, 6000) ?? '', cons: cleanText(f.feedback.cons, 6000) ?? '', improvements: cleanText(f.feedback.improvements, 6000) ?? '' } : null;
   const oldShows: Proposal['oldShows'] = [];
   for (const s of (Array.isArray(f?.oldShows) ? f.oldShows : []).slice(0, 12)) {
-    try { const h = parseHistory(s); const name = cleanText(s?.name, 120); if (!name) throw new TsError('a show had no name'); oldShows.push({ name, series: cleanText(s?.series, 80), startsOn: parseDay(s?.startsOn, 'first day'), endsOn: parseDay(s?.endsOn || s?.startsOn, 'last day'), days: h.days, bundles: h.bundles }); }
+    try { const h = parseHistory(s); const name = cleanText(s?.name, 120); if (!name) throw new TsError('a show had no name'); oldShows.push({ name, sheet: cleanText(s?.sheet, 120), orders: cleanOrders(s?.orders), series: cleanText(s?.series, 80), startsOn: parseDay(s?.startsOn, 'first day'), endsOn: parseDay(s?.endsOn || s?.startsOn, 'last day'), days: h.days, bundles: h.bundles }); }
     catch (e: any) { warnings.push(`Old show left out: ${e.message}`); }
   }
   return { sheetsRead, offers, appointments, checklist, feedback: fb && (fb.general || fb.pros || fb.cons || fb.improvements) ? fb : null, oldShows, notes: (Array.isArray(f?.notes) ? f.notes : []).slice(0, 30).map((n: unknown) => cut(String(n), 300)), warnings, skippedRows };
@@ -210,15 +216,16 @@ export async function askClaude(rep: Rep, b: any): Promise<{ answer: string }> {
 
 /** Saves past shows: each one becomes its own old show (matched by name and first day). A show with real orders in Radar is never overwritten. */
 async function saveOldShows(rep: Rep, shows: Proposal['oldShows']) {
-  const created: string[] = [], updated: string[] = [], skipped: string[] = [];
+  const created: string[] = [], updated: string[] = [], skipped: string[] = []; let ordersSaved = 0; let ordersNote: string | null = null;
   for (const s of shows) {
     const [have] = await prisma.$queryRaw<{ id: string; is_history: boolean }[]>`select id, is_history from crm.ts_shows where lower(name) = lower(${s.name}) and starts_on = ${s.startsOn}::date limit 1`;
     if (have && !have.is_history) { skipped.push(s.name); continue; }   // a show that has real orders in Radar is never overwritten
     const id = have?.id ?? (await createHistoryShow(rep, { name: s.name, series: s.series, startsOn: s.startsOn, endsOn: s.endsOn }));
     await saveHistory(rep, id, { days: s.days, bundles: s.bundles });
+    const po = await savePastOrders(id, s.orders); ordersSaved += po.saved; ordersNote ??= po.note;
     (have ? updated : created).push(s.name);
   }
-  return { saved: created.length + updated.length, created, updated, skipped };
+  return { saved: created.length + updated.length, created, updated, skipped, ordersSaved, ordersNote };
 }
 
 /** The Trade Shows page: one Excel file in, a past show for each tab that lists a show's orders. Nothing is saved until the manager has looked at the preview. */
