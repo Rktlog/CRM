@@ -7,13 +7,13 @@ import TsStockistForm from './TsStockistForm';
 // are shown and the person picks one of them or confirms it really is new.
 const field: CSSProperties = { width: '100%', padding: '7px 10px', border: '1px solid var(--line)', borderRadius: 3, font: 'inherit', fontSize: 15 };
 const label: CSSProperties = { display: 'grid', gap: 4, fontSize: 13 };
-export type Picked = { accountId: string } | { newCustomer: { name: string; contact: string; email: string; phone: string; address: string; region: string; category: string; confirmNew?: boolean; stockistFormGiven?: boolean } };
+export type Picked = { accountId: string } | { newCustomer: { name: string; contact: string; email: string; phone: string; address: string; region: string; category: string; abn: string; confirmNew?: boolean; stockistFormGiven?: boolean } };
 
 export default function TsCustomerPicker({ busy, matches, onPick }: { busy: boolean; matches: Customer[] | null; onPick: (p: Picked) => void }) {
   const [mode, setMode] = useState<'find' | 'new'>('find');
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<Customer[]>([]);
-  const [nc, setNc] = useState({ name: '', contact: '', email: '', phone: '', address: '', region: '', category: '' });
+  const [nc, setNc] = useState({ name: '', contact: '', email: '', phone: '', address: '', region: '', category: '', abn: '' });
   const [stockist, setStockist] = useState(false);   // the rep gave the customer the stockist form before pressing Next
   const latest = useRef(0);
   useEffect(() => {
@@ -50,6 +50,7 @@ export default function TsCustomerPicker({ busy, matches, onPick }: { busy: bool
           <label style={label}>Phone<input type="tel" style={field} value={nc.phone} onChange={set('phone')} /></label>
           <label style={label}>State<select style={field} value={nc.region} onChange={set('region')}><option value="">Choose…</option>{STATES.map(s => <option key={s}>{s}</option>)}</select></label>
           <label style={{ ...label, gridColumn: '1 / -1' }}>Delivery address<input style={field} value={nc.address} onChange={set('address')} /></label>
+          <label style={label}>ABN<input style={field} inputMode="numeric" value={nc.abn} onChange={set('abn')} placeholder="11 digits" /></label>
           <label style={label}>Type of shop<input style={field} value={nc.category} onChange={set('category')} placeholder="Gift shop, Toy, Pharmacy…" /></label>
           <div style={{ gridColumn: '1 / -1' }}><TsStockistForm bare url={STOCKIST_FORM_URL} given={stockist} customerName={nc.name} customerEmail={nc.email.trim() || null} onChange={() => setStockist(true)} /></div>
           <div style={{ gridColumn: '1 / -1' }}><button type="button" className="btn" disabled={busy} onClick={() => onPick({ newCustomer: { ...nc, stockistFormGiven: stockist } })}>{busy ? 'Saving…' : 'Next'}</button></div>

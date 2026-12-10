@@ -102,6 +102,7 @@ export type EmailOrder = {
   customer: { name: string; isNew: boolean; region: string | null; contact: string | null; email: string | null; phone: string | null; address: string | null; terms: string | null };
   lines: { sku: string; name: string; qty: number; price: number; lineTotal: number; stock: string; pct?: number; note?: string | null }[];
   totals: Totals; notes: string | null; version: number; chargesInFile: boolean;
+  abn?: string | null;   // typed on the New customer screen
   stockistForm?: boolean;   // the customer was given the stockist sign-up form at the show
   dearReference?: string; payBy?: string | null; offersNote?: string[]; freightNote?: string | null;
   payment?: { mode: 'later' | 'paid'; method: 'bank' | 'card' | null; amount: number | null; proofName: string | null } | null;
@@ -156,6 +157,7 @@ export function salesEmail(o: EmailOrder): { subject: string; body: string } {
     `${o.version > 1 ? 'UPDATED: ' : ''}A trade show ${o.kind} was written in Radar at ${o.showName}. Please enter it in DEAR${o.kind === 'quote' ? ' as a quote' : ''}.`, '',
     `REFERENCE TO USE IN DEAR (copy it exactly, with the TS number at the end): ${o.reference}`, ...(o.customerPo ? [`Customer's PO: ${o.customerPo}`] : []), `Radar ${what.toLowerCase()}: ${o.number}, ${ddmmyyyy(o.orderDate)}, by ${o.repName ?? 'unknown'}`, '',
     'CUSTOMER' + (c.isNew ? ' (NEW: not in DEAR yet, please set them up with this exact name)' : ''),
+    ...(c.isNew && o.abn ? [`  ABN: ${o.abn}`] : []),
     ...(c.isNew && o.stockistForm ? ['  The customer was given the stockist sign-up form at the show. Please wait for their form before you authorise this.'] : []),
     `  ${c.name}${c.region ? ` (${c.region})` : ''}`, ...(c.contact ? [`  Contact: ${c.contact}`] : []), ...(c.email ? [`  Email: ${c.email}`] : []), ...(c.phone ? [`  Phone: ${c.phone}`] : []),
     ...(c.address ? [`  Deliver to: ${c.address}`] : []), ...(c.terms ? [`  Terms: ${c.terms}`] : []), '',
@@ -209,7 +211,14 @@ export function parseDay(v: unknown, what: string): string {
 // ---------- typed-in details ----------
 const t = (v: unknown, max: number) => { const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : ''; return s ? s.slice(0, max) : null; };
 export const STATES = ['NSW', 'ACT', 'VIC', 'QLD', 'WA', 'SA', 'TAS', 'NT', 'NZ', 'NSW/HO', 'VIC/HO', 'INTL'];
-export type NewCustomer = { name: string; contact: string | null; email: string | null; phone: string | null; address: string | null; region: string; category: string | null };
+export type NewCustomer = { name: string; contact: string | null; email: string | null; phone: string | null; address: string | null; region: string; category: string | null; abn: string | null };
+/** An ABN is 11 digits. Spaces are fine when typed; it is kept as 2 3 3 3. */
+export function parseAbn(v: unknown): string | null {
+  const d = String(v ?? '').replace(/\D/g, '');
+  if (!d) return null;
+  if (d.length !== 11) throw new TsError('The ABN must be 11 digits.');
+  return `${d.slice(0, 2)} ${d.slice(2, 5)} ${d.slice(5, 8)} ${d.slice(8)}`;
+}
 export function parseNewCustomer(b: any): NewCustomer {
   const name = t(b?.name, 120);
   if (!name || name.length < 2) throw new TsError('Give the business name.');
@@ -217,7 +226,7 @@ export function parseNewCustomer(b: any): NewCustomer {
   if (!STATES.includes(region)) throw new TsError('Choose the state.');
   const email = t(b?.email, 160);
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new TsError('That email does not look right.');
-  return { name, contact: t(b?.contact, 120), email: email?.toLowerCase() ?? null, phone: t(b?.phone, 40), address: t(b?.address, 300), region, category: t(b?.category, 80) };
+  return { name, contact: t(b?.contact, 120), email: email?.toLowerCase() ?? null, phone: t(b?.phone, 40), address: t(b?.address, 300), region, category: t(b?.category, 80), abn: parseAbn(b?.abn) };
 }
 /** For spotting an account that already exists: digits of a phone number, last 8 (so +61 4.. and 04.. match). */
 export const phoneKey = (p: string | null | undefined) => { const d = String(p ?? '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(-8) : null; };
