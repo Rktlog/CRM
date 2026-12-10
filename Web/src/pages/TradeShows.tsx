@@ -4,6 +4,7 @@ import { apiGet } from '../lib/api';
 import { useMe } from '../lib/useMe';
 import TsShowForm from '../components/TsShowForm';
 import TsHidden from '../components/TsHidden';
+import { RevealBar, useReveal } from '../lib/reveal';
 import { $, errMsg, shortDay, type FollowUpItem, type Show } from '../lib/tradeshow';
 
 // Trade Shows: every show, and the follow-ups from all of them (mine, the sales team's, or everyone's).
@@ -11,25 +12,27 @@ const th: CSSProperties = { textAlign: 'left', fontSize: 13, color: 'var(--muted
 const td: CSSProperties = { padding: '9px 10px', borderBottom: '1px solid var(--line)', fontSize: 14, verticalAlign: 'top' };
 
 export function FollowUpTable({ items, showShow }: { items: FollowUpItem[]; showShow: boolean }) {
+  const rv = useReveal();
   if (!items.length) return <div className="empty-state" style={{ padding: 24 }}>Nothing to follow up.</div>;
-  return (
+  return (<>
+    <RevealBar rv={rv} />
     <div style={{ overflowX: 'auto', border: '1px solid var(--line)', borderRadius: 4, background: 'var(--panel)' }}>
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead><tr><th style={th}>Due</th><th style={th}>For</th><th style={th}>Customer</th><th style={th}>What</th>{showShow && <th style={th}>Show</th>}<th style={{ ...th, textAlign: 'right' }}>Total</th><th style={th}>Where it is</th></tr></thead>
         <tbody>{items.map(f => (
-          <tr key={f.id}>
+          <tr key={f.id} {...rv.rowProps(f.id)}>
             <td style={{ ...td, whiteSpace: 'nowrap' }}>{shortDay(f.dueOn)}{f.overdue && <> <span className="pill rust">Overdue</span></>}</td>
             <td style={td}>{f.who?.name ?? 'Sales team'}</td>
-            <td style={td}>{f.customer} <span className="acct-region">{f.region}</span></td>
+            <td style={td}>{rv.mask(f.id, f.customer)} <span className="acct-region">{f.region}</span></td>
             <td style={td}><Link to={f.kind === 'lead' ? `/trade-shows/leads/${f.targetId}` : `/trade-shows/orders/${f.targetId}`}>{f.kind === 'lead' ? 'Lead' : `${f.kind === 'quote' ? 'Quote' : 'Order'} ${f.label}`}</Link></td>
             {showShow && <td style={td}><Link to={`/trade-shows/${f.show.id}`}>{f.show.name}</Link></td>}
-            <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>{$(f.amount)}</td>
+            <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>{rv.on(f.id) ? $(f.amount) : '••••••'}</td>
             <td style={td}>{f.stage}</td>
           </tr>
         ))}</tbody>
       </table>
     </div>
-  );
+  </>);
 }
 
 export default function TradeShows() {

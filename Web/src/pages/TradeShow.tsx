@@ -11,6 +11,7 @@ import TsActions from '../components/TsActions';
 import TsStand from '../components/TsStand';
 import TsAppointments from '../components/TsAppointments';
 import BadgeScan from '../components/BadgeScan';
+import { DOTS, RevealBar, useReveal } from '../lib/reveal';
 import TsChecklist from '../components/TsChecklist';
 import TsFeedback from '../components/TsFeedback';
 import TsAsk from '../components/TsAsk';
@@ -45,6 +46,8 @@ export default function TradeShow() {
   const [matches, setMatches] = useState<Customer[] | null>(null);
   const [startErr, setStartErr] = useState<string | null>(null);
   const [fu, setFu] = useState<FollowUpItem[] | null>(null);
+  const rv = useReveal();
+  useEffect(() => { rv.hideAll(); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
   const load = useCallback(() => { apiGet(`/tradeshow/shows/${id}`, { fresh: true }).then((x: ShowPage) => { setD(x); setErr(null); }).catch(e => setErr(errMsg(e))); }, [id]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (tab === 'followups') apiGet(`/tradeshow/followups?who=all&showId=${id}`, { fresh: true }).then((x: { followUps: FollowUpItem[] }) => setFu(x.followUps)).catch(e => setErr(errMsg(e))); }, [tab, id]);
@@ -104,40 +107,42 @@ export default function TradeShow() {
         {(['orders', 'actions', 'leads', 'followups', 'results', 'queue', 'offers', 'appointments', 'checklist', 'feedback', 'ask'] as Tab[]).map(t => <button key={t} type="button" className={`tab${tab === t ? ' active' : ''}`} onClick={() => setTab(t)}>{t === 'orders' ? `Orders and quotes (${d.orders.length})` : t === 'actions' ? `To action${acts?.ready ? ` (${acts.todo.length})` : ''}` : t === 'leads' ? `Leads (${d.leads.length})` : t === 'followups' ? 'Follow-ups' : t === 'queue' ? 'Payments and DEAR' : t === 'offers' ? 'Offers' : t === 'appointments' ? 'Appointments' : t === 'checklist' ? 'Checklist' : t === 'feedback' ? 'Feedback' : t === 'ask' ? 'Ask Claude' : 'Results'}</button>)}
       </div>
 
-      {tab === 'orders' && (d.orders.length === 0 ? <div className="empty-state">No orders yet.</div> : (
+      {tab === 'orders' && (d.orders.length === 0 ? <div className="empty-state">No orders yet.</div> : (<>
+        <RevealBar rv={rv} />
         <div style={{ overflowX: 'auto', border: '1px solid var(--line)', borderRadius: 4, background: 'var(--panel)' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead><tr><th style={th}>No.</th><th style={th}>Customer</th><th style={th}>Rep</th><th style={{ ...th, textAlign: 'right' }}>Ex GST</th><th style={{ ...th, textAlign: 'right' }}>Total</th><th style={th}>Where it is</th><th style={th}>Next follow-up</th></tr></thead>
             <tbody>{d.orders.map(o => (
-              <tr key={o.id}>
+              <tr key={o.id} {...rv.rowProps(o.id)}>
                 <td style={td}><Link to={`/trade-shows/orders/${o.id}`}><b>{o.number}</b></Link><div className="acct-region" style={{ fontSize: 12.5 }}>{o.kind === 'quote' ? 'Quote' : 'Order'} · {shortDay(o.orderDate)}</div></td>
-                <td style={td}>{o.customer} <span className="acct-region">{o.region}</span>{o.newCustomer && <> <span className="pill teal">New</span></>}</td>
+                <td style={td}>{rv.mask(o.id, o.customer)} <span className="acct-region">{o.region}</span>{o.newCustomer && <> <span className="pill teal">New</span></>}</td>
                 <td style={td}>{o.rep}</td>
-                <td style={num}>{$(o.exGst)}</td><td style={num}>{$(o.total)}</td>
+                <td style={num}>{rv.on(o.id) ? $(o.exGst) : DOTS}</td><td style={num}>{rv.on(o.id) ? $(o.total) : DOTS}</td>
                 <td style={td}><span className={`pill ${STAGE_TONE[o.stage] ?? 'neutral'}`}>{o.stageLabel}</span>{o.dear && <span className="acct-region"> {o.dear}</span>}{o.emailError && o.status === 'sent' && <div style={{ color: 'var(--rust)', fontSize: 12.5 }}>Not emailed</div>}</td>
                 <td style={td}>{o.nextFollowUp ? `${shortDay(o.nextFollowUp.dueOn)}, ${o.nextFollowUp.who}` : ''}</td>
               </tr>
             ))}</tbody>
           </table>
         </div>
-      ))}
+      </>))}
 
       {tab === 'actions' && <TsActions data={acts} onChange={loadActs} />}
-      {tab === 'leads' && (d.leads.length === 0 ? <div className="empty-state">No leads yet.</div> : (
+      {tab === 'leads' && (d.leads.length === 0 ? <div className="empty-state">No leads yet.</div> : (<>
+        <RevealBar rv={rv} what="shop and contact names" />
         <div style={{ overflowX: 'auto', border: '1px solid var(--line)', borderRadius: 4, background: 'var(--panel)' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead><tr><th style={th}>Shop</th><th style={th}>Contact</th><th style={th}>Brands</th><th style={th}>Rep</th><th style={th}>Status</th><th style={th}>Next follow-up</th></tr></thead>
             <tbody>{d.leads.map(l => (
-              <tr key={l.id}>
-                <td style={td}><Link to={`/trade-shows/leads/${l.id}`}><b>{l.customer}</b></Link> <span className="acct-region">{l.region}</span>{l.newAccount && <> <span className="pill teal">New</span></>}</td>
-                <td style={td}>{l.contact}</td><td style={td}>{l.brands}</td><td style={td}>{l.rep}</td>
+              <tr key={l.id} {...rv.rowProps(l.id)}>
+                <td style={td}><Link to={`/trade-shows/leads/${l.id}`}><b>{rv.mask(l.id, l.customer)}</b></Link> <span className="acct-region">{l.region}</span>{l.newAccount && <> <span className="pill teal">New</span></>}</td>
+                <td style={td}>{rv.mask(l.id, l.contact)}</td><td style={td}>{l.brands}</td><td style={td}>{l.rep}</td>
                 <td style={td}><span className={`pill ${l.status === 'won' ? 'teal' : l.status === 'lost' ? 'neutral' : 'amber'}`}>{l.status === 'won' ? 'Won' : l.status === 'lost' ? `Lost${l.lostReason ? `: ${l.lostReason}` : ''}` : 'Open'}</span></td>
                 <td style={td}>{l.nextFollowUp ? `${shortDay(l.nextFollowUp.dueOn)}, ${l.nextFollowUp.who}` : ''}</td>
               </tr>
             ))}</tbody>
           </table>
         </div>
-      ))}
+      </>))}
 
       {tab === 'followups' && (fu === null ? <div className="acct-region">Loading…</div> : <FollowUpTable items={fu} showShow={false} />)}
 
@@ -150,23 +155,24 @@ export default function TradeShow() {
 
       {tab === 'results' && (
         <>
-          <div className="ledger-stats" style={{ flexWrap: 'wrap' }}>
-            <Stat label="Orders written (ex GST)" value={$(r.orderValue)} sub={`${r.orders} ${r.orders === 1 ? 'order' : 'orders'}, average ${$(r.averageOrder)}${r.target ? `. ${pct(r.toTarget)} of the ${$(r.target)} target` : ''}`} />
-            <Stat label="Quotes still open" value={$(r.quoteValue)} sub={`${r.quotes} ${r.quotes === 1 ? 'quote' : 'quotes'}`} />
-            <Stat label="New customers" value={String(r.newCustomers.count)} sub={`${$(r.newCustomers.value)}; existing ${r.existingCustomers.count}, ${$(r.existingCustomers.value)}`} />
-            <Stat label="Show cost" value={$(r.cost)} sub={r.cost ? `${r.costPerOrder ? `${$(r.costPerOrder)} per order, ` : ''}sales ${r.returnOnCost !== null ? `${r.returnOnCost.toFixed(1)}x` : ''} the cost` : 'Add the costs in Edit'} />
-            <Stat label="Leads won" value={`${r.leads.won} of ${r.leads.taken}`} sub={`${pct(r.leads.winRate)} won, ${r.leads.lost} lost; ${$(r.leads.wonSales)} sales from them`} />
+          <RevealBar rv={rv} what="sales figures" />
+          <div className="ledger-stats" {...rv.rowProps('results')} style={{ flexWrap: 'wrap', cursor: 'pointer' }}>
+            <Stat label="Orders written (ex GST)" value={rv.on('results') ? $(r.orderValue) : DOTS} sub={`${r.orders} ${r.orders === 1 ? 'order' : 'orders'}${rv.on('results') ? `, average ${$(r.averageOrder)}${r.target ? `. ${pct(r.toTarget)} of the ${$(r.target)} target` : ''}` : ''}`} />
+            <Stat label="Quotes still open" value={rv.on('results') ? $(r.quoteValue) : DOTS} sub={`${r.quotes} ${r.quotes === 1 ? 'quote' : 'quotes'}`} />
+            <Stat label="New customers" value={String(r.newCustomers.count)} sub={rv.on('results') ? `${$(r.newCustomers.value)}; existing ${r.existingCustomers.count}, ${$(r.existingCustomers.value)}` : `existing ${r.existingCustomers.count}`} />
+            <Stat label="Show cost" value={rv.on('results') ? $(r.cost) : DOTS} sub={!rv.on('results') ? undefined : r.cost ? `${r.costPerOrder ? `${$(r.costPerOrder)} per order, ` : ''}sales ${r.returnOnCost !== null ? `${r.returnOnCost.toFixed(1)}x` : ''} the cost` : 'Add the costs in Edit'} />
+            <Stat label="Leads won" value={`${r.leads.won} of ${r.leads.taken}`} sub={`${pct(r.leads.winRate)} won, ${r.leads.lost} lost${rv.on('results') ? `; ${$(r.leads.wonSales)} sales from them` : ''}`} />
           </div>
           {r.stillWithSales > 0 && <div className="save-msg err" style={{ maxWidth: 700 }}>{r.stillWithSales} confirmed {r.stillWithSales === 1 ? 'order or quote is' : 'orders or quotes are'} not in DEAR yet.</div>}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16, marginTop: 16 }}>
-            <div className="card" style={{ marginBottom: 0 }}><div className="panel-title">By rep</div>{r.byRep.map(x => <div key={x.name} className="kv"><span>{x.name} ({x.orders})</span><span className="num">{$(x.value)}</span></div>)}</div>
-            <div className="card" style={{ marginBottom: 0 }}><div className="panel-title">By brand</div>{r.byBrand.map(x => <div key={x.name} className="kv"><span>{x.name}</span><span className="num">{$(x.value)}</span></div>)}</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16, marginTop: 16, cursor: 'pointer' }} onClick={rv.rowProps('results').onClick} title={rv.rowProps('results').title}>
+            <div className="card" style={{ marginBottom: 0 }}><div className="panel-title">By rep</div>{r.byRep.map(x => <div key={x.name} className="kv"><span>{x.name} ({x.orders})</span><span className="num">{rv.on('results') ? $(x.value) : DOTS}</span></div>)}</div>
+            <div className="card" style={{ marginBottom: 0 }}><div className="panel-title">By brand</div>{r.byBrand.map(x => <div key={x.name} className="kv"><span>{x.name}</span><span className="num">{rv.on('results') ? $(x.value) : DOTS}</span></div>)}</div>
           </div>
           <div className="panel-title" style={{ marginTop: 18 }}>Products ordered, with stock now</div>
           <div style={{ overflowX: 'auto', border: '1px solid var(--line)', borderRadius: 4, background: 'var(--panel)' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead><tr><th style={th}>SKU</th><th style={th}>Product</th><th style={{ ...th, textAlign: 'right' }}>Units</th><th style={{ ...th, textAlign: 'right' }}>Value</th><th style={{ ...th, textAlign: 'right' }}>Free now</th><th style={th}>Coming</th></tr></thead>
-              <tbody>{r.products.map(p => <tr key={p.sku}><td style={td}>{p.sku}</td><td style={td}>{p.name}</td><td style={num}>{p.units}</td><td style={num}>{$(p.value)}</td><td style={{ ...num, color: (p.free ?? 0) < 0 ? 'var(--rust)' : undefined }}>{p.free ?? ''}</td><td style={td}>{p.incoming ? `${p.incoming.qty}${p.incoming.date ? `, ${p.incoming.date}` : ''}${p.incoming.po ? ` (${p.incoming.po})` : ''}` : ''}</td></tr>)}</tbody>
+              <tbody>{r.products.map(p => <tr key={p.sku}><td style={td}>{p.sku}</td><td style={td}>{p.name}</td><td style={num}>{p.units}</td><td style={num}>{rv.on('results') ? $(p.value) : DOTS}</td><td style={{ ...num, color: (p.free ?? 0) < 0 ? 'var(--rust)' : undefined }}>{p.free ?? ''}</td><td style={td}>{p.incoming ? `${p.incoming.qty}${p.incoming.date ? `, ${p.incoming.date}` : ''}${p.incoming.po ? ` (${p.incoming.po})` : ''}` : ''}</td></tr>)}</tbody>
             </table>
           </div>
           <div className="acct-region" style={{ fontSize: 12.5, marginTop: 8 }}>Values are goods ex GST after discount, the same as Sales Data. Cancelled orders are left out.</div>
