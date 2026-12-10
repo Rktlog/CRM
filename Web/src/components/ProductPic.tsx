@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Product } from '../lib/tradeshow';
 import ProductStatusPill from './ProductStatusPill';
+import { directImageUrl } from '../lib/productImage';
 
 // Product pictures for the trade show order page. A picture loads only when it scrolls into view, and a product with no picture (or one that will not load)
 // shows a plain box with its first letters, so a row never jumps or breaks.
@@ -43,7 +44,8 @@ function productBounds(src: string): Promise<Bounds | null> {
   });
 }
 
-export function Thumb({ src, name, size = 44, onOpen }: { src: string | null | undefined; name: string; size?: number | 'fill'; onOpen?: () => void }) {
+export function Thumb({ src: link, name, size = 44, onOpen }: { src: string | null | undefined; name: string; size?: number | 'fill'; onOpen?: () => void }) {
+  const src = directImageUrl(link);   // a Dropbox or Google Drive share link is turned into the picture itself, as the Catalogue does
   // the picture is placed to fill its box exactly (position absolute): height 100% alone let a square photo grow taller than the box and be cropped
   const [bad, setBad] = useState(false);
   const img = useRef<HTMLImageElement>(null);
@@ -75,7 +77,7 @@ export function PicLightbox({ p, onClose, onAdd }: { p: Pick<Product, 'sku' | 'n
   return createPortal(
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-card" role="dialog" aria-label={p.name} onClick={e => e.stopPropagation()} style={{ maxWidth: 720, width: '94vw' }}>
-        {p.image && !bad ? <img src={p.image} alt={p.name} referrerPolicy="no-referrer" onError={() => setBad(true)} style={{ maxWidth: '100%', maxHeight: '65vh', display: 'block', margin: '0 auto', borderRadius: 6 }} /> : <div className="acct-region" style={{ textAlign: 'center', padding: 30 }}>No picture for this product</div>}
+        {directImageUrl(p.image) && !bad ? <img src={directImageUrl(p.image)!} alt={p.name} referrerPolicy="no-referrer" onError={() => setBad(true)} style={{ maxWidth: '100%', maxHeight: '65vh', display: 'block', margin: '0 auto', borderRadius: 6 }} /> : <div className="acct-region" style={{ textAlign: 'center', padding: 30 }}>No picture for this product</div>}
         <div style={{ marginTop: 8 }}><b>{p.name}</b><div className="acct-region">{p.sku}{p.brand ? ` · ${p.brand}` : ''}{p.increment && p.increment > 1 ? ` · packs of ${p.increment}` : ''}</div>
           <div style={{ marginTop: 6, maxWidth: 360 }}><Facts p={{ ...p, available: p.available ?? p.free, pending: p.pending ?? 0, incoming: p.incoming ?? null, eta: p.eta ?? null }} /></div></div>
         <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
