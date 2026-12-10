@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { apiGet } from '../lib/api';
 import { $, errMsg, type Product } from '../lib/tradeshow';
 import { Thumb, Facts, StockDot } from './ProductPic';
-import ProductStatusPill from './ProductStatusPill';
 
 // "Show range": a catalogue with pictures, so a rep can show a customer what else there is and add what they pick to the order. It opens on the products that are on the show's stand (if the show has a list);
 // a brand or a search shows the rest. The window stays open, so several can be added one after another.
@@ -46,12 +45,11 @@ export default function ShowRange({ showId, onAdd, onClose }: { showId: string |
       <div style={{ fontSize: 13.5, lineHeight: 1.25, display: 'flex', alignItems: 'baseline' }}><StockDot p={p} /><b>{p.name}</b></div>
       <div className="acct-region" style={{ fontSize: 12 }}>{p.sku}{p.increment && p.increment > 1 ? ` · packs of ${p.increment}` : ''}</div>
       <Facts p={p} compact />
-      {(p.offer || p.lifecycle || (p.bundles && p.bundles.length > 0)) && (
+      {(p.offer || (p.bundles && p.bundles.length > 0)) && (
         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center', fontSize: 12.5 }}>
           {p.offer && <span className="pill rust" title={p.offer.name}>{p.offer.pct}% off</span>}
           {p.offer && p.price !== null && <span>now <b>{$(Math.round(p.price * (100 - p.offer.pct)) / 100)}</b></span>}
           {p.bundles?.map(b => <span key={b} className="pill amber" title="Part of a bundle">Bundle: {b}</span>)}
-          {p.lifecycle && <ProductStatusPill status={p.lifecycle} />}
         </div>
       )}
       {onStand(p) && <span className="pill teal" style={{ justifySelf: 'start' }}>On the stand</span>}
