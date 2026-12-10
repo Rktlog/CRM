@@ -115,6 +115,39 @@ export function paymentLines(o: Pick<EmailOrder, 'kind' | 'payment'>): string[] 
   ];
   return [`PAYMENT: not paid yet. Please send the customer ${o.kind === 'quote' ? 'the quote' : 'the invoice and payment details'}, then press Done in Radar (Trade Shows, the show, To action).`, ''];
 }
+/** What changed between the lines before and after an amendment, in plain words. Free bonus lines are worked out again by the offers, so they are left out. */
+export function lineChanges(before: { sku: string; name: string; qty: number; kind?: string }[], after: { sku: string; name: string; qty: number; kind?: string }[]): string[] {
+  const key = (l: { sku: string; kind?: string }) => `${l.kind === 'bundle' ? 'b' : 'n'}|${l.sku.toUpperCase()}`;
+  const sum = (ls: typeof before) => { const m = new Map<string, { sku: string; name: string; qty: number }>(); for (const l of ls) if (l.kind !== 'gift') { const e = m.get(key(l)); if (e) e.qty += l.qty; else m.set(key(l), { sku: l.sku, name: l.name, qty: l.qty }); } return m; };
+  const a = sum(before), b = sum(after), out: string[] = [];
+  for (const [k, n] of b) { const o = a.get(k); if (!o) out.push(`Added ${n.qty} x ${n.sku} ${n.name}`); else if (o.qty !== n.qty) out.push(`Changed ${n.sku} ${n.name} from ${o.qty} to ${n.qty}`); }
+  for (const [k, o] of a) if (!b.has(k)) out.push(`Removed ${o.qty} x ${o.sku} ${o.name}`);
+  return out;
+}
+export type AmendEmail = { number: string; kind: 'order' | 'quote'; customer: string; region: string | null; reference: string; repName: string | null; changes: string[]; totalIncGst: number; totalExGst: number; paidAtShow: number | null; link: string | null };
+/** The short email to sales when an order is changed after they got it: what changed, the new total, and what the customer owes or is owed. No file: sales edits the DEAR order they already have. */
+export function amendmentEmail(o: AmendEmail): { subject: string; body: string } {
+  const what = o.kind === 'quote' ? 'quote' : 'order', diff = o.paidAtShow != null ? round2(o.totalIncGst - o.paidAtShow) : null;
+  const body = [
+    `AMENDED: a ${what} you already have was changed in Radar. Please change the DEAR ${what} to match. There is no file with this email: edit the one you have.`, '',
+    `REFERENCE IN DEAR: ${o.reference}`, `Radar ${what}: ${o.number}${o.repName ? `, by ${o.repName}` : ''}`, `Customer: ${o.customer}${o.region ? ` (${o.region})` : ''}`, '',
+    'WHAT CHANGED', ...o.changes.map(x => `  ${x}`), '',
+    `NEW TOTAL: $${money(o.totalIncGst)} inc GST ($${money(o.totalExGst)} ex GST)`,
+    ...(diff == null ? [] : diff > 0.005 ? [`PAYMENT: the customer paid $${money(o.paidAtShow!)} at the show, so they now owe $${money(diff)} more.`] : diff < -0.005 ? [`PAYMENT: the customer paid $${money(o.paidAtShow!)} at the show, so they are owed $${money(-diff)} back.`] : [`PAYMENT: the customer paid $${money(o.paidAtShow!)} at the show, which still covers it.`]),
+    ...(o.link ? ['', `Full order in Radar: ${o.link}`] : []),
+  ].join('\n');
+  return { subject: `[Radar] Order amended: ${o.number}, ${o.customer}, new total $${money(o.totalIncGst)} inc GST`.slice(0, 200), body };
+}
+export type DearRow = { sku: string; name: string; status: 'same' | 'added' | 'removed' | 'qty'; radarQty: number; dearQty: number };
+/** The lines the rep wrote against the lines in the linked DEAR order, by SKU. Charge lines (freight, card surcharge) are left out: DEAR has them and Radar keeps them as totals. */
+export function compareWithDear(radar: { sku: string; name: string; qty: number }[], dear: { sku: string; name: string; qty: number }[], ignore: (string | null)[]): { rows: DearRow[]; added: number; removed: number; changed: number } {
+  const skip = new Set(ignore.filter(Boolean).map(x => x!.toUpperCase()));
+  const sum = (ls: typeof radar) => { const m = new Map<string, { sku: string; name: string; qty: number }>(); for (const l of ls) { const k = l.sku.toUpperCase(); if (skip.has(k)) continue; const e = m.get(k); if (e) e.qty += l.qty; else m.set(k, { sku: l.sku, name: l.name, qty: l.qty }); } return m; };
+  const r = sum(radar), d = sum(dear), rows: DearRow[] = [];
+  for (const [k, x] of r) { const y = d.get(k); rows.push({ sku: x.sku, name: x.name, radarQty: x.qty, dearQty: y?.qty ?? 0, status: !y || y.qty <= 0 ? 'removed' : y.qty !== x.qty ? 'qty' : 'same' }); }
+  for (const [k, y] of d) if (!r.has(k) && y.qty > 0) rows.push({ sku: y.sku, name: y.name, radarQty: 0, dearQty: y.qty, status: 'added' });
+  return { rows, added: rows.filter(x => x.status === 'added').length, removed: rows.filter(x => x.status === 'removed').length, changed: rows.filter(x => x.status === 'qty').length };
+}
 export function salesEmail(o: EmailOrder): { subject: string; body: string } {
   const c = o.customer, t = o.totals, what = o.kind === 'quote' ? 'Quote' : 'Order';
   const body = [

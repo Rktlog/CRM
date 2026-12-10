@@ -49,6 +49,7 @@ export default function TradeShowOrder() {
   const latest = useRef(0);
   const [pay, setPay] = useState<Pay>({ mode: 'later', method: 'bank', file: null });
   const payInit = useRef(false);   // the saved choice is read once; after that the page's own choice stands (saving the order reloads it)
+  const [amending, setAmending] = useState(false);   // a confirmed order opened for changes; saving sends it to sales again with what changed
   const [showRange, setShowRange] = useState(false);
   const [stockOpen, setStockOpen] = useState<Set<string>>(new Set());   // the products in the search list whose stock the rep has opened
   const showStock = (sku: string) => setStockOpen(cur => new Set(cur).add(sku));
@@ -127,7 +128,8 @@ export default function TradeShowOrder() {
 
   if (err) return <><p><Link to="/trade-shows">← Trade Shows</Link></p><div className="save-msg err" role="alert">{err}</div></>;
   if (!o) return <div className="acct-region">Loading…</div>;
-  const draft = o.status === 'draft', t = o.totals, mine = isManager || o.repId === me?.id;
+  const isDraft = o.status === 'draft', draft = isDraft || amending, t = o.totals, mine = isManager || o.repId === me?.id;
+  const canAmend = o.status === 'sent' && ['sent', 'in_dear_quote', 'in_dear'].includes(o.stage);
   const liveDisc = isManager ? (disc.value && Number(disc.value) > 0 ? { kind: disc.kind, value: Number(disc.value) } : null) : o.discount;
   // offers: worked out on the page as products are added (the server works them again on Save); freight: the team's calculator, until someone types it in
   const A = draft ? applyOffers(lines.map(l => ({ sku: l.sku, name: l.name, brand: l.brand, qty: l.qty, price: l.price, comment: l.comment, kind: l.kind, offerId: l.offerId })), o.offers) : null;
@@ -137,6 +139,8 @@ export default function TradeShowOrder() {
   const freightShown = calc && calc.amount !== null ? String(calc.amount) : freight;
   const live = liveTotals({ lines: A ? A.lines : [], discount: draft ? liveDisc : o.discount, freight: draft ? Number(freightShown) || 0 : o.freight, cardPayment: o.cardPayment, surchargePct: o.cardSurchargePct, gstRate: o.gstRate });
   const tt = draft ? live : t;   // while drafting, the page's own sums (the server works them again on Save); after that, the saved ones
+  const dd = !draft && o.dearDiff ? new Map(o.dearDiff.rows.map(r => [r.sku.toUpperCase(), r])) : null;   // how each line compares with the linked DEAR order
+  const DIFF_BG = { added: 'rgba(46,157,91,0.14)', removed: 'rgba(214,69,69,0.12)', qty: 'rgba(242,183,5,0.18)', same: undefined } as const;
   const liveStock = draft || o.stage === 'sent' || o.stage === 'in_dear_quote';   // once DEAR has the order, its own stock view is what counts
   return (
     <>
@@ -148,6 +152,9 @@ export default function TradeShowOrder() {
           <span className={`pill ${PAY_TONE[o.payment.status]}`}>{o.payment.label}</span>
           {o.payBy && <span style={{ fontSize: 13.5, color: o.payByOverdue && o.payment.status !== 'paid' ? 'var(--rust)' : undefined }}>Offers hold if paid by {shortDay(o.payBy)}{o.payByOverdue && o.payment.status !== 'paid' ? ' (passed)' : ''}</span>}
         </div>
+      )}
+      {o.dearDiff && (o.dearDiff.added + o.dearDiff.removed + o.dearDiff.changed) > 0 && !amending && (
+        <div className="save-msg err" role="status" style={{ marginBottom: 10 }}>DEAR differs from what the rep wrote: {[o.dearDiff.added ? `${o.dearDiff.added} added` : '', o.dearDiff.removed ? `${o.dearDiff.removed} removed` : '', o.dearDiff.changed ? `${o.dearDiff.changed} quantity changed` : ''].filter(Boolean).join(', ')}. Green is added in DEAR, red is not in DEAR, amber has a different quantity.</div>
       )}
       <div className="acct-region" style={{ marginBottom: 14 }}>{shortDay(o.orderDate)} · by {o.repName ?? 'unknown'}{o.cancelReason ? ` · cancelled: ${o.cancelReason}` : ''}</div>
 
@@ -218,11 +225,14 @@ export default function TradeShowOrder() {
             {(draft ? A!.lines : o.lines).map((l: any, i: number) => {
               const gift = l.kind === 'gift', edit = draft && mine && !gift, src = lines[i];
               const st = gift ? null : draft ? (src ? stockFor(src.qty, src.available, src.pending, src.incoming, src.eta) : null) : o.lines[i]?.stock ?? null;
+              const dr = dd?.get(String(l.sku).toUpperCase());
               const offer = o.offers.find(x => x.id === l.offerId), pack = src ? packProblem(src.qty, src.increment) : null, off = tt.linePcts[i] ?? 0;
               return (
-                <tr key={`${l.kind}-${l.sku}-${i}`} style={gift ? { background: 'var(--bg-soft, rgba(0,0,0,0.03))' } : undefined}>
+                <tr key={`${l.kind}-${l.sku}-${i}`} style={dr && dr.status !== 'same' ? { background: DIFF_BG[dr.status] } : gift ? { background: 'var(--bg-soft, rgba(0,0,0,0.03))' } : undefined}>
                   <td style={{ ...td, width: 56 }}><Thumb src={l.image} name={l.name} size={44} onOpen={() => setBig({ sku: l.sku, name: l.name, brand: l.brand ?? null, price: l.price, free: src ? Math.max((src.available ?? 0) - (src.pending ?? 0), 0) : 0, image: l.image, increment: src?.increment ?? null } as Product)} /></td>
                   <td style={td}><b>{l.name}</b><div className="acct-region" style={{ fontSize: 12.5 }}>{l.sku}{pack ? <span style={{ color: 'var(--amber)' }}> · {pack}</span> : ''}{gift ? ` · free with ${offer?.name ?? 'an offer'}` : l.kind === 'bundle' ? ` · pack: ${offer?.name ?? 'bundle'}` : ''}</div>
+                    {dr?.status === 'removed' && <div style={{ fontSize: 12.5, color: 'var(--rust)', fontWeight: 600 }}>Not in the DEAR order</div>}
+                    {dr?.status === 'qty' && <div style={{ fontSize: 12.5, color: 'var(--amber)', fontWeight: 600 }}>DEAR has {dr.dearQty}, written as {dr.radarQty}</div>}
                     {edit && src ? <input style={{ ...field, fontSize: 13, padding: '3px 6px', marginTop: 4, width: '100%' }} placeholder="Comment for DEAR (optional)" value={src.comment} onChange={e => { setLines(ls => ls.map((x, j) => (j === i ? { ...x, comment: e.target.value } : x))); setDirty(true); }} /> : !gift && l.comment && <div style={{ fontSize: 12.5 }}>{l.comment}</div>}</td>
                   <td style={num}>{edit && src ? <input inputMode="numeric" style={{ ...field, width: 70, textAlign: 'right' }} value={src.qty} onChange={e => { const n = Math.max(0, Math.floor(Number(e.target.value) || 0)); setLines(ls => ls.map((x, j) => (j === i ? { ...x, qty: n } : x))); setDirty(true); }} /> : l.qty}</td>
                   <td style={num}>{$(l.price)}</td>
@@ -233,6 +243,11 @@ export default function TradeShowOrder() {
                 </tr>
               );
             })}
+            {!draft && o.dearDiff?.rows.filter(r => r.status === 'added').map(r => (
+              <tr key={`added-${r.sku}`} style={{ background: DIFF_BG.added }}>
+                <td style={td} /><td style={td} colSpan={6}><b>{r.name}</b> <span className="acct-region" style={{ fontSize: 12.5 }}>{r.sku}</span> <span style={{ fontSize: 12.5, color: 'var(--teal)', fontWeight: 600 }}>Added in DEAR: {r.dearQty}</span></td>
+              </tr>
+            ))}
             {!lines.length && <tr><td style={td} colSpan={6}><span className="acct-region">No products yet.</span></td></tr>}
           </tbody>
         </table>
@@ -257,7 +272,7 @@ export default function TradeShowOrder() {
             <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>Notes for sales<textarea style={{ ...field, minHeight: 54 }} value={notes} disabled={!mine || o.status === 'cancelled'} onChange={e => { setNotes(e.target.value); setDirty(true); }} /></label>
           </div>
         </div>
-        {draft && mine && payHere && <PaymentPicker pay={pay} onChange={changePay} total={tt.total} savedProof={!!o.handoff?.hasProof} surchargePct={o.cardSurchargePct} disabled={busy} />}
+        {isDraft && mine && payHere && <PaymentPicker pay={pay} onChange={changePay} total={tt.total} savedProof={!!o.handoff?.hasProof} surchargePct={o.cardSurchargePct} disabled={busy} />}
         <div className="card" style={{ marginBottom: 0 }}>
           <div className="panel-title">Total</div>
           <div className="kv"><span>Goods (wholesale ex GST)</span><span className="num">{$(tt.goods)}</span></div>
@@ -272,13 +287,19 @@ export default function TradeShowOrder() {
       </div>
 
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', margin: '16px 0' }}>
-        {draft && mine && <>
+        {isDraft && mine && <>
           <button type="button" className="btn secondary" disabled={busy} onClick={() => save()}>{busy ? 'Saving…' : 'Save'}</button>
           <select style={field} value={o.kind} disabled={busy} onChange={e => save({ kind: e.target.value })}><option value="order">Order</option><option value="quote">Quote</option></select>
           <button type="button" className="btn" disabled={busy || !lines.length || lines.some(l => l.qty < 1) || (payHere && pay.mode === 'paid' && !pay.file && !o.handoff?.hasProof)} onClick={confirm}>Confirm and send to sales</button>
           <button type="button" className="link-btn" style={{ color: 'var(--rust)' }} disabled={busy} onClick={async () => { if (window.confirm('Throw this draft away?')) { await apiPost(`/tradeshow/orders/${id}/cancel`, {}); nav(`/trade-shows/${o.show.id}`); } }}>Discard draft</button>
         </>}
-        {o.status === 'sent' && mine && <>
+        {o.status === 'sent' && mine && amending && <>
+          <button type="button" className="btn" disabled={busy || !lines.length || lines.some(l => l.qty < 1)} onClick={async () => { const r = await act(async () => { await apiPatch(`/tradeshow/orders/${id}`, body()); return apiPost(`/tradeshow/orders/${id}/amendment`, {}); }); if (r) { setAmending(false); setMsg(r.emailed ? { ok: true, text: 'Amended. Sales have an email with only what changed.' } : { ok: false, text: `Saved, but not emailed: ${r.reason}` }); } }}>Save and send to sales</button>
+          <button type="button" className="btn secondary" disabled={busy} onClick={() => { setAmending(false); setDirty(false); load(); }}>Cancel changes</button>
+          <span className="acct-region" style={{ fontSize: 13 }}>Sales get a short email with only what changed, and no file.</span>
+        </>}
+        {o.status === 'sent' && mine && !amending && <>
+          {canAmend && <button type="button" className="btn" disabled={busy} onClick={() => { setAmending(true); setMsg(null); }}>Amend order</button>}
           <button type="button" className="btn secondary" disabled={busy} onClick={() => act(() => apiPost(`/tradeshow/orders/${id}/resend`, {}), 'Sent to sales again.')}>Send to sales again</button>
           {!o.dear && <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input style={{ ...field, width: 130 }} placeholder="DEAR SQ number" value={dearNo} onChange={e => setDearNo(e.target.value)} /><button type="button" className="btn secondary" disabled={busy || !dearNo.trim()} onClick={() => act(() => apiPost(`/tradeshow/orders/${id}/link`, { number: dearNo }), 'Linked.')}>Link</button></span>}
           <button type="button" className="link-btn" style={{ color: 'var(--rust)' }} disabled={busy} onClick={() => { const why = window.prompt('Why is it cancelled?'); if (why) act(() => apiPost(`/tradeshow/orders/${id}/cancel`, { reason: why }), 'Cancelled.'); }}>Cancel {o.kind}</button>

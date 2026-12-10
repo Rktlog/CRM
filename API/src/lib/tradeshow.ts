@@ -10,7 +10,7 @@ import * as hand from './tsHandoff';
 import { autoFreight, chargeSkus, dearReference, loadOffersCached, orderPlus, withOffers, writeLines } from './tradeshowOrderPlus';
 import { inScope, type Offer } from './tsOffers';
 import {
-  TsError, cleanReference, splitColour, cleanText, dearCsv, defaultReference, firstFollowUp, followUpsClosed, gstRateFor, holdsStock, incrementProblem, nameKey, orderStage,
+  TsError, cleanReference, amendmentEmail, compareWithDear, lineChanges, splitColour, cleanText, dearCsv, defaultReference, firstFollowUp, followUpsClosed, gstRateFor, holdsStock, incrementProblem, nameKey, orderStage,
   parseDay, parseDiscount, plusDays, parseNewCustomer, phoneKey, QUOTE_STAGE, round2, salesEmail, STAGE_LABEL, stockView, totals, type DearLink, type Discount, type OrderStage,
 } from './tradeshowCore';
 
@@ -371,14 +371,16 @@ export async function saveOrder(rep: Rep, id: unknown, b: any): Promise<void> {
     const o = await orderRow(oid);
     if (!canEdit(rep, o)) throw new TsError('Only the person who wrote it, or a manager, can change it.', 403);
     const field = (k: string, max: number) => (b?.[k] === undefined ? undefined : cleanText(b[k], max));
-    if (o.status === 'sent') {   // after it is confirmed, only the reference, the customer's PO and the notes change (then send it again)
+    const amend = o.status === 'sent' && b?.lines !== undefined;   // Amend: a confirmed order whose lines change (then it is sent to sales again with what changed)
+    if (amend && !['sent', 'in_dear_quote', 'in_dear'].includes(stageOf(o))) throw new TsError('DEAR has already invoiced this order, so it cannot be amended here. Ask the sales team, or write a new order for the extra products.');
+    if (o.status === 'sent' && !amend) {   // otherwise a confirmed order only changes its reference, the customer's PO and the notes (then send it again)
       const ref = b?.reference === undefined ? undefined : cleanReference(b.reference);
       await prisma.$queryRaw`update crm.ts_orders set dear_reference = coalesce(${ref ?? null}::text, dear_reference), reference = case when ${ref ?? null}::text is not null then ${ref ?? null}::text || ' ' || number else reference end, customer_po = case when ${b?.customerPo !== undefined}::boolean then ${field('customerPo', 60) ?? null}::text else customer_po end,
         notes = case when ${b?.notes !== undefined}::boolean then ${field('notes', 2000) ?? null}::text else notes end, updated_at = now() where id = ${oid}::uuid`;
       if (ref && ref !== (o.dear_reference ?? o.reference)) await addSystemLog(oid, null, rep.id, `Reference changed from "${o.dear_reference ?? o.reference}" to "${ref}". Send it to sales again so they use the new one.`);
       return;
     }
-    if (o.status !== 'draft') throw new TsError('A cancelled order cannot be changed.');
+    if (o.status !== 'draft' && !amend) throw new TsError('A cancelled order cannot be changed.');
     // the lines
     let lines: { sku: string; qty: number; comment: string | null; kind: 'normal' | 'bundle'; offerId: string | null }[] | undefined;
     if (b?.lines !== undefined) {
@@ -387,7 +389,13 @@ export async function saveOrder(rep: Rep, id: unknown, b: any): Promise<void> {
       for (const l of lines!) if (!l.sku || !Number.isInteger(l.qty) || l.qty < 1 || l.qty > 100000) throw new TsError(`Check the quantity for ${l.sku || 'a line'} (a whole number of 1 or more).`);
       const facts = await stockFacts(lines!.map(l => l.sku), oid, true);
       const priced = lines!.map(l => { const f = facts.get(l.sku.toUpperCase()); if (!f) throw new TsError(`Radar has no product ${l.sku}.`); if (f.price === null) throw new TsError(`${f.sku} has no wholesale price in DEAR.`); return { ...l, sku: f.sku, name: f.name, brand: f.brand, price: f.price }; });
+      const before = amend ? (await linesOf([oid])).get(oid) ?? [] : [];
       await writeLines(oid, await withOffers(o.show_id, priced as any));
+      if (amend) {
+        const after = (await linesOf([oid])).get(oid) ?? [];
+        const ch = lineChanges(before.map(l => ({ sku: l.sku, name: l.name, qty: l.qty, kind: l.line_kind })), after.map(l => ({ sku: l.sku, name: l.name, qty: l.qty, kind: l.line_kind })));
+        if (ch.length) await addSystemLog(oid, null, rep.id, `Amended: ${ch.join('; ')}.`);
+      }
     }
     // the discount: managers only
     let dKind: string | null | undefined, dValue: number | null | undefined;
@@ -400,7 +408,7 @@ export async function saveOrder(rep: Rep, id: unknown, b: any): Promise<void> {
     }
     const freight = b?.freight === undefined ? undefined : money(b.freight, 'freight') ?? 0;
     const ref = b?.reference === undefined ? undefined : cleanReference(b.reference);
-    const kind = b?.kind === undefined ? undefined : b.kind === 'quote' ? 'quote' : 'order';
+    const kind = b?.kind === undefined || amend ? undefined : b.kind === 'quote' ? 'quote' : 'order';
     await prisma.$queryRaw`update crm.ts_orders set
         kind = coalesce(${kind ?? null}::text, kind), dear_reference = coalesce(${ref ?? null}::text, dear_reference), reference = case when ${ref ?? null}::text is not null then ${ref ?? null}::text || ' ' || number else reference end, freight = coalesce(${freight ?? null}::numeric, freight),
         discount_kind = case when ${dKind !== undefined}::boolean then ${dKind ?? null}::text else discount_kind end,
@@ -485,6 +493,34 @@ async function emailSales(rep: Rep, oid: string, d: { alert: typeof sendAlert })
   await addSystemLog(oid, null, rep.id, r.sent ? `Emailed to sales${v!.v > 1 ? ` again (version ${v!.v})` : ''} with ${file}. Reference: ${o.reference}` : `Not emailed to sales: ${why}`);
   return { emailed: r.sent, reason: why ?? 'sent' };
 }
+/** An amended order: a short email to sales with only what changed (no file), and the order goes back on their To action list. */
+export async function sendAmendment(rep: Rep, id: unknown, d: { alert: typeof sendAlert } = { alert: sendAlert }): Promise<{ emailed: boolean; reason: string }> {
+  const oid = idOk(id, 'That order');
+  return guard(async () => {
+    const o = await orderRow(oid);
+    if (o.status !== 'sent') throw new TsError('Only a confirmed order can be amended.');
+    if (!canEdit(rep, o)) throw new TsError('Only the person who wrote it, or a manager, can send an amendment.', 403);
+    // the changes written since sales last heard: after the last amendment email, or after the order email if there has been none
+    const rows = await prisma.$queryRaw<{ note: string; kind: string }[]>`select note, case when note like 'Amended: %' then 'a' else 'e' end as kind from crm.ts_log where order_id = ${oid}::uuid and kind = 'system' and (note like 'Amended: %' or note like 'Amendment emailed%' or note like 'Emailed to sales%') order by at`;
+    const lastSent = rows.map(r => r.kind).lastIndexOf('e');
+    const changes = rows.slice(lastSent + 1).filter(r => r.kind === 'a').flatMap(r => r.note.replace(/^Amended: /, '').replace(/\.$/, '').split('; '));
+    if (!changes.length) throw new TsError('Nothing has changed since sales were last told.');
+    const [a] = await prisma.$queryRaw<any[]>`select name, region from crm.accounts where id = ${o.account_id}::uuid`;
+    const lines = (await linesOf([oid])).get(oid) ?? [];
+    const t = orderTotals(o, lines.map(l => ({ qty: l.qty, price: Number(l.price), pct: Number(l.pct) || 0 })));
+    const pay = await hand.getHandoff(oid);
+    const app = (process.env.APP_URL ?? '').replace(/\/+$/, '');
+    const msg = amendmentEmail({ number: o.number, kind: o.kind, customer: a?.name ?? 'Unknown', region: a?.region ?? null, reference: (o.dear_reference ?? o.reference), repName: o.rep_name, changes, totalIncGst: t.total, totalExGst: t.exGst,
+      paidAtShow: pay?.mode === 'paid' && pay.amount != null ? Number(pay.amount) : null, link: app ? `${app}/trade-shows/orders/${oid}` : null });
+    const r = await d.alert('tradeshow_order' as any, msg, { relatedId: `tsa|${oid}|${Date.now()}` });
+    const why = r.sent ? null : r.reason === 'off' ? 'The "Trade show orders" email list is off in Settings (Email alerts). Switch it on with sales@ in it, then press Send again.' : r.reason;
+    if (r.sent) {
+      await addSystemLog(oid, null, rep.id, `Amendment emailed to sales: ${changes.join('; ')}.`);
+      try { await hand.setActioned(oid, rep.id, false, null); } catch { /* the payment record is optional */ }   // it is back on sales' To action list
+    } else await addSystemLog(oid, null, rep.id, `Amendment not emailed to sales: ${why}`);
+    return { emailed: r.sent, reason: why ?? 'sent' };
+  });
+}
 export async function cancelOrder(rep: Rep, id: unknown, reason: unknown): Promise<void> {
   const oid = idOk(id, 'That order');
   await guard(async () => {
@@ -526,7 +562,7 @@ export async function getOrder(id: unknown) {
     const o = await orderRow(oid);
     // Every database call costs a round trip (160 to 245 ms), so the ones that do not depend on each other run together: two waits instead of ten.
     const noted = noteDearMatch(o);   // may add one log line, so the log is read after it
-    const [show, lines, [a], log, followUps, handoffReady, handoff] = await Promise.all([
+    const [show, lines, [a], log, followUps, handoffReady, handoff, dearLines] = await Promise.all([
       showRow(o.show_id),
       linesOf([oid]).then(m => m.get(oid) ?? []),
       prisma.$queryRawUnsafe<CustomerHit[]>(`select ${CUSTOMER_COLS} from crm.accounts where id = $1::uuid`, o.account_id),
@@ -534,12 +570,16 @@ export async function getOrder(id: unknown) {
       followUpsOf({ orderId: oid }),
       hand.handoffReady(),
       hand.getHandoff(oid),
+      // the lines of the DEAR order it is linked to, to show what differs from what the rep wrote (same wait as the rest)
+      o.dear_id ? prisma.$queryRaw<{ sku: string; name: string | null; qty: number }[]>`select sku, product_name as name, quantity::float8 as qty from crm.quote_lines where quote_id = ${o.dear_id}::uuid and sku is not null`.catch(() => [] as { sku: string; name: string | null; qty: number }[]) : Promise.resolve([] as { sku: string; name: string | null; qty: number }[]),
     ]);
     const t = orderTotals(o, lines.map(l => ({ qty: l.qty, price: Number(l.price), pct: Number(l.pct) || 0 })));
     const stage = stageOf(o);
-    const [facts, plus] = await Promise.all([stockFacts(lines.map(l => l.sku), oid), orderPlus(o, lines, t, stage, a?.region ?? null)]);
+    const [facts, plus, ch] = await Promise.all([stockFacts(lines.map(l => l.sku), oid), orderPlus(o, lines, t, stage, a?.region ?? null), chargeSkus()]);
+    const dearDiff = o.dear_id && o.status === 'sent' && stage !== 'voided_in_dear' && dearLines.length
+      ? compareWithDear(lines.map(l => ({ sku: l.sku, name: l.name, qty: l.qty })), dearLines.map(l => ({ sku: l.sku, name: l.name ?? l.sku, qty: Number(l.qty) })), [ch.freight, ch.surcharge]) : null;
     return {
-      id: o.id, number: o.number, kind: o.kind, status: o.status, stage, stageLabel: STAGE_LABEL[stage], show: showOut(show), customer: a, newCustomer: o.new_customer,
+      dearDiff, id: o.id, number: o.number, kind: o.kind, status: o.status, stage, stageLabel: STAGE_LABEL[stage], show: showOut(show), customer: a, newCustomer: o.new_customer,
       orderDate: day(o.order_date)!, reference: o.reference, customerPo: o.customer_po, notes: o.notes, repId: o.rep_id, repName: o.rep_name,
       contact: { name: o.contact_name, email: o.contact_email, phone: o.contact_phone, address: o.delivery_address },
       discount: discountOf(o), freight: Number(o.freight), cardPayment: o.card_payment, cardSurchargePct: num(o.card_surcharge_pct), gstRate: Number(o.gst_rate),
