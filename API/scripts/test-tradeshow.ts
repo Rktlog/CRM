@@ -46,6 +46,6 @@ console.log('--- the email');
 const m = salesEmail({ number: 'TS-0001', kind: 'order', reference: 'REED 01/02/2026 TS-0001', customerPo: '4471', orderDate: '2026-02-01', showName: 'Reed', repName: 'Sam',
   customer: { name: 'Shop', isNew: true, region: 'NSW', contact: 'Amy', email: 'a@b.com', phone: null, address: '1 King St', terms: null },
   lines: [{ sku: 'A1', name: 'Lamp', qty: 3, price: 50, lineTotal: 135, stock: 'In stock' }], totals: totals({ lines: [{ qty: 3, price: 50 }], discount: { kind: 'pct', value: 10 }, freight: 10, cardPayment: false, surchargePct: null, gstRate: 0.1 }), notes: null, version: 2, chargesInFile: false });
-ok('subject and body have what sales need', /UPDATED Trade show order TS-0001: Shop/.test(m.subject) && m.body.includes('REFERENCE TO USE: REED 01/02/2026 TS-0001') && m.body.includes("Customer's PO: 4471") && /NEW: not in DEAR yet/.test(m.body) && m.body.includes('A1  Lamp  x3 @ $50.00 less 10% = $135.00') && /Add the freight and surcharge in DEAR/.test(m.body), m.body);
+ok('subject and body have what sales need', /UPDATED Trade show order TS-0001: Shop/.test(m.subject) && m.body.includes('REED 01/02/2026 TS-0001\n') && m.body.includes("Customer's PO: 4471") && /NEW: not in DEAR yet/.test(m.body) && m.body.includes('A1  Lamp  x3 @ $50.00 less 10% = $135.00') && /Add the freight and surcharge in DEAR/.test(m.body), m.body);
 
 console.log(`\npassed: ${pass}   failed: ${fail}`); process.exit(fail ? 1 : 0);

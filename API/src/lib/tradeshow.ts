@@ -27,6 +27,7 @@ const day = (d: Date | string | null | undefined) => (d ? new Date(d).toISOStrin
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 const NOT_A_SALE = ['DRAFT', 'ESTIMATING', 'ESTIMATED', 'ORDERING', 'VOIDED', 'CREDITED'];
 
+// The show reference alone (no TS number) is the same on every order that day, so the last way of matching only counts when the customer has no other live order with it.
 // Each trade show order with the DEAR order made from it: linked by hand (dear_quote_id), or found by the TS number in the DEAR reference,
 // or the whole reference. Used everywhere a stage, a stock hold or a follow-up depends on DEAR.
 const linkedCte = (where = '') => `
@@ -39,7 +40,8 @@ const linkedCte = (where = '') => `
          or (o.dear_quote_id is null and o.status = 'sent' and q.reference is not null and q.sent_at >= o.order_date - 3
              and q.source is distinct from 'rhino-history'
              and (q.reference ~* ('\\m' || o.number || '\\M') or upper(btrim(q.reference)) = upper(btrim(o.reference))
-             or (o.dear_reference is not null and q.account_id = o.account_id and upper(btrim(q.reference)) = upper(btrim(o.dear_reference)))))
+             or (o.dear_reference is not null and q.account_id = o.account_id and upper(btrim(q.reference)) = upper(btrim(o.dear_reference))
+                 and not exists (select 1 from crm.ts_orders o2 where o2.id <> o.id and o2.status = 'sent' and o2.kind = o.kind and o2.account_id = o.account_id and upper(btrim(o2.dear_reference)) = upper(btrim(o.dear_reference))))))
       order by upper(coalesce(q.fulfillment_status, '')) in ('VOIDED', 'CREDITED'), q.sent_at desc limit 1
     ) dq on true
   )`;
@@ -513,7 +515,7 @@ export async function sendAmendment(rep: Rep, id: unknown, d: { alert: typeof se
     const t = orderTotals(o, lines.map(l => ({ qty: l.qty, price: Number(l.price), pct: Number(l.pct) || 0 })));
     const pay = await hand.getHandoff(oid);
     const app = (process.env.APP_URL ?? '').replace(/\/+$/, '');
-    const msg = amendmentEmail({ number: o.number, kind: o.kind, customer: a?.name ?? 'Unknown', region: a?.region ?? null, reference: (o.dear_reference ?? o.reference), repName: o.rep_name, changes, totalIncGst: t.total, totalExGst: t.exGst,
+    const msg = amendmentEmail({ number: o.number, kind: o.kind, customer: a?.name ?? 'Unknown', region: a?.region ?? null, reference: o.reference, repName: o.rep_name, changes, totalIncGst: t.total, totalExGst: t.exGst,
       paidAtShow: pay?.mode === 'paid' && pay.amount != null ? Number(pay.amount) : null, link: app ? `${app}/trade-shows/orders/${oid}` : null });
     const r = await d.alert('tradeshow_order' as any, msg, { relatedId: `tsa|${oid}|${Date.now()}` });
     const why = r.sent ? null : r.reason === 'off' ? 'The "Trade show orders" email list is off in Settings (Email alerts). Switch it on with sales@ in it, then press Send again.' : r.reason;

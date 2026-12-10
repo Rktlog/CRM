@@ -169,7 +169,7 @@ export default function TradeShowOrder() {
           <div className="panel-title">Reference for DEAR</div>
           <input style={{ ...field, width: '100%' }} value={ref} disabled={!mine || o.status === 'cancelled'} onChange={e => { setRef(e.target.value); setDirty(true); }} />
           <div style={{ fontSize: 13, marginTop: 8 }}>Customer's PO number (optional)</div><input style={{ ...field, width: '100%', marginTop: 4 }} placeholder="e.g. 4471" value={po} disabled={!mine || o.status === 'cancelled'} onChange={e => { setPo(e.target.value); setDirty(true); }} />
-          <div className="acct-region" style={{ fontSize: 12.5, marginTop: 6 }}>This is the reference on the DEAR order (show name and date). Radar's own number, {o.number}, is kept with it as {o.reference}. If the customer needs their own reference, add their PO.</div>
+          <div className="acct-region" style={{ fontSize: 12.5, marginTop: 6 }}>This is the reference sales use on the DEAR order (show and date). Radar adds the order number on the end so each order finds its own DEAR order. In DEAR it will read: <b>{o.reference}</b>. If the customer needs their own reference, add their PO.</div>
           {!draft && o.status === 'sent' && mine && (dirty || ref !== o.dearReference || po !== (o.customerPo ?? '')) && <button type="button" className="btn secondary" style={{ marginTop: 8 }} disabled={busy} onClick={() => save({ lines: undefined, discount: undefined, freight: undefined })}>Save changes</button>}
         </div>
       </div>
