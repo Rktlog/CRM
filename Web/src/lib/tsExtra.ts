@@ -27,7 +27,8 @@ export type CompareShow = {
   totals: { sales: number; orders: number; averageOrder: number | null; newSales: number | null; newReturningSales: number | null; existingSales: number | null; newPct: number | null; paidPct: number | null; newSignedUp: number | null; newOrders: number | null; conversion: number | null; cost: number; returnOnCost: number | null; target: number | null; toTarget: number | null };
   vsPrevious: { sales: number | null; orders: number | null; previousName: string | null };
 };
-export type Compare = { series: string[]; selected: string | null; shows: CompareShow[] };
+export type CompareOption = { id: string; name: string; startsOn: string; history: boolean; group: string };
+export type Compare = { options: CompareOption[]; selectedIds: string[]; shows: CompareShow[] };
 export type OfferInput = Omit<Offer, 'id'>;
 export type Proposal = {
   sheetsRead: string[]; offers: OfferInput[]; appointments: Omit<Appointment, 'id' | 'accountName' | 'rep' | 'orders' | 'ordered' | 'accountId'>[]; checklist: { section: string; item: string }[];
