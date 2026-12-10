@@ -65,11 +65,11 @@ export default function TradeShowCompare() {
   async function removeOld(s: CompareShow) { if (window.confirm(`Delete the old show "${s.name}" and its figures?`)) { try { await apiDelete(`/tradeshow/shows/${s.id}`); load(ticked); } catch (e) { setErr(errMsg(e)); } } }
   if (err && !c) return <><p><Link to="/trade-shows">← Trade Shows</Link></p><div className="save-msg err" role="alert">{err}</div></>;
   if (!c) return <div className="acct-region">Loading…</div>;
-  const shows = c.shows, last = shows[shows.length - 1], prev = shows[shows.length - 2];
+  const shows = c.shows ?? [], last = shows[shows.length - 1], prev = shows[shows.length - 2];
   const need = Number(rule) || 0, ret = last?.totals.returnOnCost ?? null;
   const verdict = !last ? null : ret === null ? { tone: 'amber', text: 'Add the show costs to see the return.' } : ret >= need ? { tone: 'teal', text: `Worth taking: ${ret.toFixed(1)}x the cost (you asked for ${need}x).` } : { tone: 'rust', text: `Below the bar: ${ret.toFixed(1)}x the cost (you asked for ${need}x).` };
-  const dayCount = Math.max(0, ...shows.map(s => s.days.length));
-  const bundleNames = [...new Set(shows.flatMap(s => s.bundles.map(b => b.name)))];
+  const dayCount = Math.max(0, ...shows.map(s => (s.days ?? []).length));
+  const bundleNames = [...new Set(shows.flatMap(s => (s.bundles ?? []).map(b => b.name)))];
   return (
     <>
       <p style={{ margin: '0 0 6px' }}><Link to="/trade-shows">← Trade Shows</Link></p>
@@ -81,9 +81,10 @@ export default function TradeShowCompare() {
       {picking && (
         <div className="card" style={{ maxWidth: 820 }}>
           <div className="panel-title">Tick the shows to compare</div>
+          {!c.options && <div className="acct-region">The list of shows is not ready yet. The server is updating, so reload the page in a minute.</div>}
           <div style={{ display: 'grid', gap: 4 }}>
-            {c.options.map(o => <label key={o.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14 }}>
-              <input type="checkbox" checked={c.selectedIds.includes(o.id)} onChange={e => { const cur = c.selectedIds; setTicked(e.target.checked ? [...cur, o.id] : cur.filter(x => x !== o.id)); }} />
+            {(c.options ?? []).map(o => <label key={o.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14 }}>
+              <input type="checkbox" checked={(c.selectedIds ?? []).includes(o.id)} onChange={e => { const cur = c.selectedIds ?? []; setTicked(e.target.checked ? [...cur, o.id] : cur.filter(x => x !== o.id)); }} />
               <b>{o.name}</b> <span className="acct-region">{shortDay(o.startsOn)}{o.history ? ' · old show' : ''}</span></label>)}
           </div>
           <div style={{ marginTop: 8 }}><button type="button" className="link-btn" onClick={() => setTicked(null)}>Back to the suggestion</button></div>
@@ -124,7 +125,7 @@ export default function TradeShowCompare() {
         </>}
         {last && last.byState.length > 0 && <>
           <div className="panel-title" style={{ marginTop: 16 }}>{last.name}: sales by state</div>
-          <div style={tableBox}><table style={{ borderCollapse: 'collapse', minWidth: 320 }}><tbody>{last.byState.map(x => <tr key={x.state}><td style={td}>{x.state}</td><td style={tdr}>{$(x.sales)}</td><td style={tdr}>{x.orders} {x.orders === 1 ? 'order' : 'orders'}</td></tr>)}</tbody></table></div>
+          <div style={tableBox}><table style={{ borderCollapse: 'collapse', minWidth: 320 }}><tbody>{(last.byState ?? []).map(x => <tr key={x.state}><td style={td}>{x.state}</td><td style={tdr}>{$(x.sales)}</td><td style={tdr}>{x.orders} {x.orders === 1 ? 'order' : 'orders'}</td></tr>)}</tbody></table></div>
         </>}
       </>}
       {isManager && (
