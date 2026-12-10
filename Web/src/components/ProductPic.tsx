@@ -16,6 +16,7 @@ function productBounds(src: string): Promise<Bounds | null> {
     const finish = (b: Bounds | null) => { if (boundsCache.size > 600) boundsCache.clear(); boundsCache.set(src, b); done(b); };
     const im = new Image();
     im.crossOrigin = 'anonymous';
+    im.referrerPolicy = 'no-referrer';
     im.onerror = () => finish(null);
     im.onload = () => {
       try {
@@ -59,7 +60,7 @@ export function Thumb({ src, name, size = 44, onOpen }: { src: string | null | u
   const px = size === 'fill' ? 48 : size;
   const box = { width: size === 'fill' ? '100%' : size, height: size === 'fill' ? '100%' : size, borderRadius: 6, border: '1px solid var(--line)', background: '#fff', flex: '0 0 auto', overflow: 'hidden', position: 'relative', display: 'grid', placeItems: 'center', padding: 0, cursor: src && !bad && onOpen ? 'zoom-in' : 'default' } as const;
   const inner = src && !bad
-    ? <img ref={img} src={src} alt={name} loading="lazy" decoding="async" onLoad={() => setLoaded(true)} onError={() => setBad(true)} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'center', display: 'block', ...(fit ? { transformOrigin: fit.origin, transform: `translate(${fit.move}) scale(${fit.zoom})` } : null) }} />
+    ? <img ref={img} src={src} alt={name} referrerPolicy="no-referrer" loading="lazy" decoding="async" onLoad={() => setLoaded(true)} onError={() => setBad(true)} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'center', display: 'block', ...(fit ? { transformOrigin: fit.origin, transform: `translate(${fit.move}) scale(${fit.zoom})` } : null) }} />
     : <span aria-hidden="true" style={{ fontSize: px > 40 ? 14 : 11, color: 'var(--muted)' }}>{name.replace(/[^A-Za-z0-9 ]/g, '').split(' ').filter(Boolean).slice(0, 2).map(w => w[0]!.toUpperCase()).join('')}</span>;
   // a span, not a button, because it sits inside rows that are buttons themselves
   return src && !bad && onOpen
@@ -74,7 +75,7 @@ export function PicLightbox({ p, onClose, onAdd }: { p: Pick<Product, 'sku' | 'n
   return createPortal(
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-card" role="dialog" aria-label={p.name} onClick={e => e.stopPropagation()} style={{ maxWidth: 720, width: '94vw' }}>
-        {p.image && !bad ? <img src={p.image} alt={p.name} onError={() => setBad(true)} style={{ maxWidth: '100%', maxHeight: '65vh', display: 'block', margin: '0 auto', borderRadius: 6 }} /> : <div className="acct-region" style={{ textAlign: 'center', padding: 30 }}>No picture for this product</div>}
+        {p.image && !bad ? <img src={p.image} alt={p.name} referrerPolicy="no-referrer" onError={() => setBad(true)} style={{ maxWidth: '100%', maxHeight: '65vh', display: 'block', margin: '0 auto', borderRadius: 6 }} /> : <div className="acct-region" style={{ textAlign: 'center', padding: 30 }}>No picture for this product</div>}
         <div style={{ marginTop: 8 }}><b>{p.name}</b><div className="acct-region">{p.sku}{p.brand ? ` · ${p.brand}` : ''}{p.increment && p.increment > 1 ? ` · packs of ${p.increment}` : ''}</div>
           <div style={{ marginTop: 6, maxWidth: 360 }}><Facts p={{ ...p, available: p.available ?? p.free, pending: p.pending ?? 0, incoming: p.incoming ?? null, eta: p.eta ?? null }} /></div></div>
         <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
