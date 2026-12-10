@@ -6,18 +6,18 @@ import { errMsg } from '../lib/tradeshow';
 // A new customer who wants to become a stockist fills in the Rhino Rhino stockist sign-up page themselves (business, ABN, addresses, terms, signature).
 // The rep shows a QR code to scan on their phone, copies the link, or emails it. Radar cannot read the form, so it only notes that it was given out,
 // and the email to sales says to wait for the form before authorising the order.
-export default function TsStockistForm({ orderId, url, given, customerName, customerEmail, onChange }: { orderId: string; url: string; given: boolean; customerName: string; customerEmail: string | null; onChange: () => void }) {
+export default function TsStockistForm({ orderId, url, given, customerName, customerEmail, onChange, bare = false }: { orderId?: string; url: string; given: boolean; customerName: string; customerEmail: string | null; onChange: () => void; bare?: boolean }) {   // with no order yet (the New customer screen), onChange just says the form was given out
   const [qr, setQr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   useEffect(() => { let live = true; QRCode.toDataURL(url, { margin: 1, width: 360 }).then(d => { if (live) setQr(d); }).catch(() => { if (live) setQr(null); }); return () => { live = false; }; }, [url]);
-  async function note() { if (given) return; try { await apiPost(`/tradeshow/orders/${orderId}/stockist-form`, {}); onChange(); } catch (e) { setMsg(errMsg(e)); } }
+  async function note() { if (given) return; if (!orderId) { onChange(); return; } try { await apiPost(`/tradeshow/orders/${orderId}/stockist-form`, {}); onChange(); } catch (e) { setMsg(errMsg(e)); } }
   async function copy() { try { await navigator.clipboard.writeText(url); setMsg('Link copied.'); } catch { setMsg('Could not copy. Select the link and copy it.'); } void note(); }
-  const mail = `mailto:${customerEmail ?? ''}?subject=${encodeURIComponent('Become a Rhino Rhino stockist')}&body=${encodeURIComponent(`Hi ${customerName},\n\nThanks for visiting us. To open a wholesale account, please fill in our stockist form:\n${url}\n\nOnce we have it, we will confirm your account details by email.\n`)}`;
+  const mail = `mailto:${customerEmail ?? ''}?subject=${encodeURIComponent('Become a Rhino Rhino stockist')}&body=${encodeURIComponent(`Hi ${customerName || 'there'},\n\nThanks for visiting us. To open a wholesale account, please fill in our stockist form:\n${url}\n\nOnce we have it, we will confirm your account details by email.\n`)}`;
   return (
-    <div className="card" style={{ marginBottom: 16, display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
+    <div className={bare ? undefined : 'card'} style={{ marginBottom: 16, ...(bare ? { border: '1px dashed var(--line)', borderRadius: 6, padding: 12 } : {}), display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
       {qr && <img src={qr} alt="QR code for the stockist sign-up form" width={150} height={150} style={{ display: 'block', borderRadius: 4 }} />}
       <div style={{ flex: 1, minWidth: 240 }}>
-        <div className="panel-title">New customer: stockist sign-up</div>
+        <div className="panel-title">Wants to become a stockist?</div>
         <div style={{ fontSize: 14, marginBottom: 8 }}>Wants to become a stockist? They fill in the Rhino Rhino stockist form on their phone: scan the code, or send them the link. Sales will wait for it before authorising this order.</div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <button type="button" className="btn secondary" onClick={copy}>Copy link</button>
