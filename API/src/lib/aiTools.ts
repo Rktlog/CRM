@@ -8,6 +8,7 @@ import { openQuotes } from './receivables';
 import { chooseEta, incomingFor } from './eta';
 import { wholesalePrice } from './pricing';
 import { listStatuses, matchStatus } from './productStatuses';
+import { getComparison, showGroup } from './tradeshowExtra';
 
 // DEAR's description of each product, plain text, if the sync has saved one. A separate read so the lookup works before the column exists.
 async function productIncrements(skus: string[]): Promise<Map<string, number>> {
@@ -305,6 +306,12 @@ Rules: do not make up wording, do not tidy or shorten it, and never invent a lin
     },
   },
   {
+    name: 'trade_show_comparison',
+    description: `How trade shows did, side by side, from the Sales Comparison in Radar: each show's dates, sales by day, orders, new stockists signed up and how many ordered, how much was paid, the change on the earlier run, and the bundles sold. Old shows (before Radar) are included from the figures loaded for them. Use this for any question about how a trade show went, whether to repeat a show, or how one year compares with another (Life Instyle / LIS Sydney or Melbourne, and any other show). Do NOT work show dates or sales out from order dates: those include normal orders and are not the show's sales. Show costs and the return on them appear for managers only.
+Give shows as parts of their names ("LIS Sydney", "Melbourne Aug 2026"); every show that matches is included, and a name like "Life Instyle Sydney 2027" also brings in the earlier runs of LIS Sydney. Leave shows out to get the newest show and its earlier runs. The result also lists every show Radar knows (allShows), so you can say when one is missing.`,
+    input_schema: { type: 'object', properties: { shows: { type: 'array', items: { type: 'string' }, description: 'Show names, or parts of names. Optional.' } } },
+  },
+  {
     name: 'calculate',
     description: `Exact arithmetic. Use it for every calculation beyond a trivial one (totals, percentages, averages, growth, margins, GST, repayments, anything with several steps). Never work such numbers out yourself.
 Give a list of calculations, in order. Name a result (name) to use it in later ones. Each expression uses numbers, + - * / ^, brackets, a % after a number (12% is 0.12), pi and e, and these functions: abs, sqrt, pow, exp, ln, log (base 10), floor, ceil, trunc, round(x, decimals), mod, min, max, sum, count, mean (or avg), median, stdev (sample), stdevp, variance, pct(part, whole) as a percent, change(old, new) as a percent, cagr(start, end, years) as a fraction, pmt(rate, periods, amount), exgst(x), incgst(x), gst(x) for Australian GST at 10%.
@@ -532,6 +539,21 @@ export async function runTool(name: string, input: any, ctx: Ctx): Promise<strin
         const p = await previewNewTemplate({ name: input?.name, subject: input?.subject, body: input?.body, links: input?.links });
         if ('plan' in p) ctx.addTemplateProposal(p.plan);
         return out(templateSummary(p), 20000);
+      }
+      case 'trade_show_comparison': {
+        const wants = (Array.isArray(input?.shows) ? input.shows : []).map((x: unknown) => String(x ?? '').trim().toLowerCase()).filter(Boolean).slice(0, 8);
+        const first = await getComparison(undefined);
+        const ids = wants.length ? first.options.filter(o => wants.some((w: string) => o.name.toLowerCase().includes(w) || o.group === showGroup(w))).map(o => o.id) : [];
+        const cmp = wants.length ? (ids.length ? await getComparison(ids) : { ...first, shows: [] as typeof first.shows }) : first;   // a name that matches nothing gives no shows, not the default pick
+        const mgr = ctx.rep.role === 'manager';
+        const shows = cmp.shows.map(x => ({
+          name: x.name, startsOn: x.startsOn, endsOn: x.endsOn, oldShow: x.history, daysOfSales: x.days.length,
+          days: x.days.map(d => ({ day: d.day, sales: d.sales, orders: d.orders })),
+          totals: { sales: x.totals.sales, orders: x.totals.orders, averageOrder: x.totals.averageOrder, newSales: x.totals.newSales, newReturningSales: x.totals.newReturningSales, existingSales: x.totals.existingSales, paidPct: x.totals.paidPct, newStockistsSignedUp: x.totals.newSignedUp, newStockistsWhoOrdered: x.totals.newOrders, target: x.totals.target, ...(mgr ? { showCost: x.totals.cost, salesAsMultipleOfCost: x.totals.returnOnCost } : {}) },
+          changeOnPreviousShow: { sales: x.vsPrevious.sales, orders: x.vsPrevious.orders, previous: x.vsPrevious.previousName },
+          bundlesSold: x.bundles.slice(0, 10), topStates: x.byState.slice(0, 6),
+        }));
+        return out({ note: 'Sales are ex GST. A show with no figures loaded shows zero days.', shows, allShows: first.options.slice(0, 40).map(o => ({ name: o.name, startsOn: o.startsOn, oldShow: o.history })) }, 20000);
       }
       case 'calculate': {
         try { return out({ results: runCalculations(input?.calculations) }); }
