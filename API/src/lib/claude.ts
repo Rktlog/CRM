@@ -59,6 +59,13 @@ export const smartModel = SMART;
 
 // What to tell the person when a call fails, and the status to send. Never passes the raw error on.
 export function aiProblem(e: unknown): { status: number; message: string } {
+  // The person sees a short plain message. The real reason goes to the server log (status, type and Anthropic's own message, never the request or any data).
+  if (e instanceof Anthropic.APIError) {
+    const type = (e.error as { error?: { type?: string } } | undefined)?.error?.type ?? 'unknown';
+    console.error(`[claude] call failed: status ${e.status ?? 'none'}, type ${type}, message: ${String(e.message).slice(0, 300)}`);
+  } else {
+    console.error(`[claude] call failed: ${e instanceof Error ? `${e.name}: ${e.message}`.slice(0, 300) : 'unknown error'}`);
+  }
   if (e instanceof Anthropic.APIError) {
     if (e.status === 401 || e.status === 403) return { status: 502, message: 'The Claude key was rejected. Check ANTHROPIC_API_KEY on the API.' };
     if (e.status === 404) return { status: 502, message: 'Claude does not know that model name. Check CLAUDE_MODEL and CLAUDE_FAST_MODEL on the API.' };
