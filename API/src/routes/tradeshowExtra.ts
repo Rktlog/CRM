@@ -15,6 +15,7 @@ import * as badge from '../lib/tradeshowBadge';
 //   POST /history-shows           PUT /shows/:id/history        old shows, for the comparison
 //   GET /compare?series=          the Sales Comparison, year on year
 //   POST /shows/:id/import/read   an Excel file in (sent as text, JSON inside), what Claude found out    POST /shows/:id/import/save
+//   POST /past-shows/import/read  and /past-shows/import/save   one Excel file in, a past show for each tab of orders (Trade Shows page)
 //   POST /badge/read              { image (base64), mime }  a photo of a visitor badge in (sent as text, JSON inside), the printed words out, plus customers that look the same. Saves nothing; the photo is never kept.
 //   POST /ask                     { showId?, question, history? }  Ask Claude
 export const tradeshowExtraRouter = Router();
@@ -65,5 +66,7 @@ r.get('/compare', h('comparison', async (q, s) => s.json(await x.getComparison(q
 
 r.post('/shows/:id/import/read', big, h('read workbook', async (q, s) => s.json(await ai.readWorkbook(rep(q), q.params.id, parse(q).file ?? {}))));
 r.post('/shows/:id/import/save', big, h('save workbook findings', async (q, s) => s.json(await ai.saveImport(rep(q), q.params.id, parse(q)))));
+r.post('/past-shows/import/read', big, h('read past shows', async (q, s) => s.json(await ai.readPastShows(rep(q), parse(q).file ?? {}))));
+r.post('/past-shows/import/save', big, h('save past shows', async (q, s) => s.json(await ai.savePastShows(rep(q), parse(q)))));
 r.post('/badge/read', express.text({ type: '*/*', limit: '8mb' }), h('read badge', async (q, s) => s.json(await badge.readBadge(rep(q), parse(q)))));
 r.post('/ask', h('ask Claude', async (q, s) => s.json(await ai.askClaude(rep(q), q.body ?? {}))));

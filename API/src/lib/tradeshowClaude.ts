@@ -72,11 +72,11 @@ export type Proposal = { sheetsRead: string[]; offers: OfferInput[]; appointment
 const CAP_SHEET = 14_000, CAP_TOTAL = 110_000;
 
 /** Upload in, proposal out. Managers only. Takes two calls to Claude: which tabs matter, then what is in them. */
-export async function readWorkbook(rep: Rep, showId: unknown, file: { name?: unknown; data?: unknown }): Promise<Proposal> {
+export async function readWorkbook(rep: Rep, showId: unknown, file: { name?: unknown; data?: unknown }, pastOnly = false): Promise<Proposal> {
   if (!isManager(rep)) throw new TsError('Only managers can load a workbook.', 403);
   if (!aiConfigured()) throw new TsError(NO_KEY, 503);
   const sid = typeof showId === 'string' && UUID.test(showId) ? showId : null;
-  const [show] = sid ? await prisma.$queryRaw<{ name: string; starts_on: Date; ends_on: Date; series: string | null }[]>`select name, starts_on, ends_on, series from crm.ts_shows where id = ${sid}::uuid` : [];
+  const [show] = pastOnly ? [{ name: 'a list of past shows', starts_on: new Date(), ends_on: new Date(), series: null }] : sid ? await prisma.$queryRaw<{ name: string; starts_on: Date; ends_on: Date; series: string | null }[]>`select name, starts_on, ends_on, series from crm.ts_shows where id = ${sid}::uuid` : [];
   if (!show) throw new TsError('That show was not found.', 404);
   const name = String(file?.name ?? 'workbook'), data = typeof file?.data === 'string' ? file.data : '';
   if (!data || !/\.(xlsx|xlsm|xls|csv)$/i.test(name)) throw new TsError('Attach an Excel file (.xlsx) or a CSV.');
@@ -85,16 +85,18 @@ export async function readWorkbook(rep: Rep, showId: unknown, file: { name?: unk
   let sheets: SheetText[]; try { sheets = readSheets(buf); } catch { throw new TsError('That file could not be opened as a spreadsheet.'); }
   if (!sheets.length) throw new TsError('That file has no tabs.');
   const skippedRows = sheets.reduce((s, x) => s + x.dropped, 0);
-  const ctx = `The show being set up in Radar: ${show.name}, ${new Date(show.starts_on).toISOString().slice(0, 10)} to ${new Date(show.ends_on).toISOString().slice(0, 10)}${show.series ? ` (series: ${show.series})` : ''}.`;
+  const ctx = pastOnly
+    ? 'Radar is loading PAST trade shows from this workbook. Every tab that lists a show\'s orders or its sales by day is a past show, whatever its year, including the most recent one. Ignore tabs about offers, appointments, checklists, feedback, leads, stockists, stock or calculators.'
+    : `The show being set up in Radar: ${show.name}, ${new Date(show.starts_on).toISOString().slice(0, 10)} to ${new Date(show.ends_on).toISOString().slice(0, 10)}${show.series ? ` (series: ${show.series})` : ''}.`;
   let usage = { inTok: 0, outTok: 0 };
   try {
     // 1. which tabs matter
     const list = sheets.map(summary).map(s => `TAB "${s.name}" (${s.rows} rows)\n${s.preview}`).join('\n\n');
-    const pick = await callTool(SYSTEM, `${ctx}\n\nHere is every tab with its first rows. Choose the tabs to read for each purpose. A tab can be in more than one list. Choose at most 6 tabs in total, and only tabs whose names are listed.\n- offers: discounts, specials, bundles, bonus packs, end of life rates for a show\n- appointments: the appointment schedule with stockists\n- checklist: the show process or task checklist\n- feedback: notes on how a past show went (pros, cons)\n- oldShows: sales by day for past shows (a sales comparison, or lists of orders by day)\n\n${list}`.slice(0, 120_000),
+    const pick = await callTool(SYSTEM, `${ctx}\n\nHere is every tab with its first rows. Choose the tabs to read for each purpose. A tab can be in more than one list. Choose at most ${pastOnly ? 10 : 6} tabs in total, and only tabs whose names are listed.\n- offers: discounts, specials, bundles, bonus packs, end of life rates for a show\n- appointments: the appointment schedule with stockists\n- checklist: the show process or task checklist\n- feedback: notes on how a past show went (pros, cons)\n- oldShows: sales by day for past shows (a sales comparison, or lists of orders by day)\n\n${list}`.slice(0, 120_000),
       { name: 'choose_tabs', description: 'The tabs to read for each purpose.', input_schema: PICK_SCHEMA }, 1500);
     usage = { inTok: pick.inTok, outTok: pick.outTok };
     const names = new Set(sheets.map(s => s.name));
-    const chosen = [...new Set(['offers', 'appointments', 'checklist', 'feedback', 'oldShows'].flatMap(k => (Array.isArray(pick.input?.[k]) ? pick.input[k] : []) as string[]))].filter(n => names.has(n)).slice(0, 6);
+    const chosen = [...new Set((pastOnly ? ['oldShows'] : ['offers', 'appointments', 'checklist', 'feedback', 'oldShows']).flatMap(k => (Array.isArray(pick.input?.[k]) ? pick.input[k] : []) as string[]))].filter(n => names.has(n)).slice(0, pastOnly ? 10 : 6);
     if (!chosen.length) return { sheetsRead: [], offers: [], appointments: [], checklist: [], feedback: null, oldShows: [], notes: ['Claude did not find a tab with offers, appointments, a checklist, feedback or past sales in this file.'], warnings: [], skippedRows };
     // 2. read them
     let used = 0;
@@ -140,12 +142,7 @@ export async function saveImport(rep: Rep, showId: unknown, b: any) {
     const cur = await getFeedback(sid), m = (k: 'general' | 'pros' | 'cons' | 'improvements') => (cur[k]?.trim() ? cur[k] : p.feedback![k]);
     await saveFeedback(rep, sid, { general: m('general'), pros: m('pros'), cons: m('cons'), improvements: m('improvements') }); out.feedback = true;
   }
-  for (const s of p.oldShows) {
-    const [have] = await prisma.$queryRaw<{ id: string; is_history: boolean }[]>`select id, is_history from crm.ts_shows where lower(name) = lower(${s.name}) and starts_on = ${s.startsOn}::date limit 1`;
-    if (have && !have.is_history) continue;   // a show that has real orders in Radar is never overwritten
-    const id = have?.id ?? (await createHistoryShow(rep, { name: s.name, series: s.series, startsOn: s.startsOn, endsOn: s.endsOn }));
-    await saveHistory(rep, id, { days: s.days, bundles: s.bundles }); out.oldShows++;
-  }
+  out.oldShows = (await saveOldShows(rep, p.oldShows)).saved;
   return out;
 }
 
@@ -195,4 +192,27 @@ export async function askClaude(rep: Rep, b: any): Promise<{ answer: string }> {
     void prisma.$executeRaw`insert into crm.ai_usage (rep_id, feature, model, input_tokens, output_tokens) values (${rep.id}::uuid, 'tradeshow_ask', ${smartModel()}, ${msg.usage.input_tokens}, ${msg.usage.output_tokens})`.catch(() => {});
     return { answer: answer || 'I could not work out an answer from the data. Try asking another way.' };
   } catch (e) { const p = aiProblem(e); throw new TsError(p.message, p.status); }
+}
+
+/** Saves past shows: each one becomes its own old show (matched by name and first day). A show with real orders in Radar is never overwritten. */
+async function saveOldShows(rep: Rep, shows: Proposal['oldShows']) {
+  const created: string[] = [], updated: string[] = [], skipped: string[] = [];
+  for (const s of shows) {
+    const [have] = await prisma.$queryRaw<{ id: string; is_history: boolean }[]>`select id, is_history from crm.ts_shows where lower(name) = lower(${s.name}) and starts_on = ${s.startsOn}::date limit 1`;
+    if (have && !have.is_history) { skipped.push(s.name); continue; }   // a show that has real orders in Radar is never overwritten
+    const id = have?.id ?? (await createHistoryShow(rep, { name: s.name, series: s.series, startsOn: s.startsOn, endsOn: s.endsOn }));
+    await saveHistory(rep, id, { days: s.days, bundles: s.bundles });
+    (have ? updated : created).push(s.name);
+  }
+  return { saved: created.length + updated.length, created, updated, skipped };
+}
+
+/** The Trade Shows page: one Excel file in, a past show for each tab that lists a show's orders. Nothing is saved until the manager has looked at the preview. */
+export const readPastShows = (rep: Rep, file: { name?: unknown; data?: unknown }) => readWorkbook(rep, null, file, true);
+export async function savePastShows(rep: Rep, b: any) {
+  if (!isManager(rep)) throw new TsError('Only managers can load a workbook.', 403);
+  const p = await toProposal({ oldShows: b?.oldShows }, []);
+  if (p.warnings.length) throw new TsError(`Fix these first: ${p.warnings.slice(0, 3).join(' ')}`);
+  if (!p.oldShows.length) throw new TsError('There are no past shows to save.');
+  return saveOldShows(rep, p.oldShows);
 }
