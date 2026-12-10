@@ -303,18 +303,26 @@ export type CompareShow = {
   vsPrevious: { sales: number | null; orders: number | null; previousName: string | null };
 };
 const pctChange = (now: number, before: number | null | undefined) => (before && before > 0 ? (now - before) / before : null);
-/** Every show in a series side by side, year on year. Live shows are worked out from their orders; old shows from the figures loaded for them. */
-export async function getComparison(series?: unknown) {
+/** What a show is called once the year, the month and the way it is spelled are taken away, so "Life Instyle Sydney - 2027" and "LIS Sydney Feb 2025" are both "lis sydney". Used to suggest which shows belong together; nobody has to set it up. */
+export function showGroup(name: unknown): string {
+  return String(name ?? '').toLowerCase()
+    .replace(/life\s*-?\s*in\s*-?\s*style/g, 'lis')
+    .replace(/\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\b/g, ' ')
+    .replace(/\b(19|20)\d{2}\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+/** Shows side by side. The manager ticks which ones (ids). With nothing ticked, the newest show and the earlier runs of it. A name (the Ask feature) means the shows that group with that name. Live shows are worked out from their orders; old shows from the figures loaded for them. */
+export async function getComparison(pick?: unknown) {
   return guard(async () => {
     const all = await prisma.$queryRaw<any[]>`select id, name, series, is_history, starts_on, ends_on, target, cost_stand, cost_travel, cost_samples, cost_other from crm.ts_shows order by starts_on`;
-    const key = (s: any) => String(s.series || s.name);
-    const names = [...new Set(all.map(key))].sort();
-    const want = typeof series === 'string' && names.includes(series) ? series : all.length ? key(all[all.length - 1]) : null;
-    const chosen = all.filter(s => key(s) === want);
+    const groupOf = (s: any) => showGroup(s.series || s.name);
+    const options = all.map(s => ({ id: s.id as string, name: s.name as string, startsOn: day(s.starts_on)!, history: !!s.is_history, group: groupOf(s) })).reverse();   // newest first
+    const ids = Array.isArray(pick) ? pick.map(String).filter(x => UUID.test(x)).slice(0, 10) : [];
+    const want = typeof pick === 'string' && pick.trim() ? showGroup(pick) : all.length ? groupOf(all[all.length - 1]) : '';
+    const chosen = ids.length ? all.filter(s => ids.includes(s.id)) : all.filter(s => groupOf(s) === want);
     const shows: CompareShow[] = [];
     for (const s of chosen) shows.push(s.is_history ? await historyShow(s) : await liveShow(s));
     shows.forEach((s, i) => { const p = shows[i - 1]; s.vsPrevious = { sales: p ? pctChange(s.totals.sales, p.totals.sales) : null, orders: p ? pctChange(s.totals.orders, p.totals.orders) : null, previousName: p?.name ?? null }; });
-    return { series: names, selected: want, shows };
+    return { options, selectedIds: chosen.map(s => s.id as string), shows };
   });
 }
 const costOf = (s: any) => round2([s.cost_stand, s.cost_travel, s.cost_samples, s.cost_other].reduce((a, c) => a + (Number(c) || 0), 0));

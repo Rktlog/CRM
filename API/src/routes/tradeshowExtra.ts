@@ -13,7 +13,7 @@ import * as badge from '../lib/tradeshowBadge';
 //   GET/POST /shows/:id/checklist  POST /shows/:id/checklist/load  PATCH/DELETE /shows/:id/checklist/:cid    GET/PUT /checklist-template
 //   GET/PUT /shows/:id/feedback
 //   POST /history-shows           PUT /shows/:id/history        old shows, for the comparison
-//   GET /compare?series=          the Sales Comparison, year on year
+//   GET /compare?ids=a,b,c        the Sales Comparison: the shows ticked side by side (no ids: the newest show and the earlier runs of it)
 //   POST /shows/:id/import/read   an Excel file in (sent as text, JSON inside), what Claude found out    POST /shows/:id/import/save
 //   POST /past-shows/import/read  and /past-shows/import/save   one Excel file in, a past show for each tab of orders (Trade Shows page)
 //   POST /badge/read              { image (base64), mime }  a photo of a visitor badge in (sent as text, JSON inside), the printed words out, plus customers that look the same. Saves nothing; the photo is never kept.
@@ -62,7 +62,7 @@ r.put('/shows/:id/feedback', h('save feedback', async (q, s) => { await x.saveFe
 
 r.post('/history-shows', h('new old show', async (q, s) => s.status(201).json({ id: await x.createHistoryShow(rep(q), q.body) })));
 r.put('/shows/:id/history', h('save old show figures', async (q, s) => s.json(await x.saveHistory(rep(q), q.params.id, q.body))));
-r.get('/compare', h('comparison', async (q, s) => s.json(await x.getComparison(q.query.series))));
+r.get('/compare', h('comparison', async (q, s) => s.json(await x.getComparison(typeof q.query.ids === 'string' && q.query.ids ? q.query.ids.split(',') : q.query.series))));
 
 r.post('/shows/:id/import/read', big, h('read workbook', async (q, s) => s.json(await ai.readWorkbook(rep(q), q.params.id, parse(q).file ?? {}))));
 r.post('/shows/:id/import/save', big, h('save workbook findings', async (q, s) => s.json(await ai.saveImport(rep(q), q.params.id, parse(q)))));

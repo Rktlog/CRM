@@ -50,18 +50,19 @@ function Editor({ show, onDone }: { show: CompareShow; onDone: () => void }) {
 export default function TradeShowCompare() {
   const me = useMe(), isManager = me?.role === 'manager';
   const [c, setC] = useState<Compare | null>(null);
-  const [series, setSeries] = useState<string>('');
+  const [ticked, setTicked] = useState<string[] | null>(null);   // null: the suggestion (newest show and its earlier runs)
+  const [picking, setPicking] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [rule, setRule] = useState('3');
   const [edit, setEdit] = useState<string | null>(null);
   const [adding, setAdding] = useState<{ name: string; startsOn: string; endsOn: string } | null>(null);
-  const load = useCallback((s: string) => { apiGet(`/tradeshow/compare${s ? `?series=${encodeURIComponent(s)}` : ''}`, { fresh: true }).then((x: Compare) => { setC(x); setErr(null); if (!s && x.selected) setSeries(x.selected); }).catch(e => setErr(errMsg(e))); }, []);
-  useEffect(() => { load(series); }, [load, series]);
+  const load = useCallback((t: string[] | null) => { apiGet(`/tradeshow/compare${t && t.length ? `?ids=${t.join(',')}` : ''}`, { fresh: true }).then((x: Compare) => { setC(x); setErr(null); }).catch(e => setErr(errMsg(e))); }, []);
+  useEffect(() => { load(ticked); }, [load, ticked]);
   async function addOld() {
     if (!adding) return;
-    try { const r = await apiPost('/tradeshow/history-shows', { ...adding, series: c?.selected ?? series }); setAdding(null); setEdit(r.id); load(series); } catch (e) { setErr(errMsg(e)); }
+    try { const r = await apiPost('/tradeshow/history-shows', { ...adding, series: null }); setAdding(null); setEdit(r.id); load(ticked); } catch (e) { setErr(errMsg(e)); }
   }
-  async function removeOld(s: CompareShow) { if (window.confirm(`Delete the old show "${s.name}" and its figures?`)) { try { await apiDelete(`/tradeshow/shows/${s.id}`); load(series); } catch (e) { setErr(errMsg(e)); } } }
+  async function removeOld(s: CompareShow) { if (window.confirm(`Delete the old show "${s.name}" and its figures?`)) { try { await apiDelete(`/tradeshow/shows/${s.id}`); load(ticked); } catch (e) { setErr(errMsg(e)); } } }
   if (err && !c) return <><p><Link to="/trade-shows">← Trade Shows</Link></p><div className="save-msg err" role="alert">{err}</div></>;
   if (!c) return <div className="acct-region">Loading…</div>;
   const shows = c.shows, last = shows[shows.length - 1], prev = shows[shows.length - 2];
@@ -74,11 +75,22 @@ export default function TradeShowCompare() {
       <p style={{ margin: '0 0 6px' }}><Link to="/trade-shows">← Trade Shows</Link></p>
       <h1>Sales Comparison</h1>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 14 }}>
-        <select style={sel} value={c.selected ?? ''} onChange={e => setSeries(e.target.value)}>{c.series.map(s => <option key={s} value={s}>{s}</option>)}</select>
-        <span className="acct-region" style={{ fontSize: 13 }}>Worked out from the orders written in Radar. Old shows use the figures loaded for them. Sales are ex GST.</span>
+        <button type="button" className="btn secondary" onClick={() => setPicking(p => !p)}>{picking ? 'Done choosing' : 'Choose shows'}</button>
+        <span className="acct-region" style={{ fontSize: 13 }}>Comparing {shows.length} {shows.length === 1 ? 'show' : 'shows'}{ticked === null ? ' (the newest and its earlier runs)' : ''}. Worked out from the orders written in Radar. Old shows use the figures loaded for them. Sales are ex GST.</span>
       </div>
+      {picking && (
+        <div className="card" style={{ maxWidth: 820 }}>
+          <div className="panel-title">Tick the shows to compare</div>
+          <div style={{ display: 'grid', gap: 4 }}>
+            {c.options.map(o => <label key={o.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14 }}>
+              <input type="checkbox" checked={c.selectedIds.includes(o.id)} onChange={e => { const cur = c.selectedIds; setTicked(e.target.checked ? [...cur, o.id] : cur.filter(x => x !== o.id)); }} />
+              <b>{o.name}</b> <span className="acct-region">{shortDay(o.startsOn)}{o.history ? ' · old show' : ''}</span></label>)}
+          </div>
+          <div style={{ marginTop: 8 }}><button type="button" className="link-btn" onClick={() => setTicked(null)}>Back to the suggestion</button></div>
+        </div>
+      )}
       {err && <div className="save-msg err" role="alert">{err}</div>}
-      {!shows.length && <div className="empty-state">No shows in this series yet.</div>}
+      {!shows.length && <div className="empty-state">Tick at least one show to compare.</div>}
       {last && (
         <div className="card" style={{ maxWidth: 820 }}>
           <div className="panel-title">Take {last.name}?</div>
@@ -118,11 +130,11 @@ export default function TradeShowCompare() {
       {isManager && (
         <div className="section" style={{ marginTop: 22 }}>
           <div className="panel-title">Old shows</div>
-          <div className="acct-region" style={{ fontSize: 13, marginBottom: 8 }}>Shows from before Radar have no orders in it, so their figures are typed in here, or loaded from the workbook (open a show, Offers tab, Load from the Excel workbook).</div>
+          <div className="acct-region" style={{ fontSize: 13, marginBottom: 8 }}>Shows from before Radar have no orders in it, so their figures are typed in here, or loaded from the workbook (Trade Shows page, Add past shows from Excel).</div>
           {shows.filter(s => s.history).map(s => (
             <div key={s.id} style={{ padding: '4px 0', fontSize: 14 }}>{s.name} · {shortDay(s.startsOn)} · {s.days.length} days · {$(s.totals.sales)}{' '}
               <button type="button" className="link-btn" onClick={() => setEdit(edit === s.id ? null : s.id)}>{edit === s.id ? 'Close' : 'Edit figures'}</button> · <button type="button" className="link-btn" style={{ color: 'var(--rust)' }} onClick={() => removeOld(s)}>Delete</button>
-              {edit === s.id && <Editor show={s} onDone={() => { setEdit(null); load(series); }} />}</div>
+              {edit === s.id && <Editor show={s} onDone={() => { setEdit(null); load(ticked); }} />}</div>
           ))}
           {!adding ? <button type="button" className="btn secondary" style={{ marginTop: 8 }} onClick={() => setAdding({ name: '', startsOn: '', endsOn: '' })}>Add an old show</button> : (
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8, alignItems: 'end' }}>
