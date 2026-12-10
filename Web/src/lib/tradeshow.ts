@@ -11,7 +11,9 @@ export type Stock = { available: number; pending: number; free: number; canShip:
 export type Totals = { goods: number; linePct: number; offerDiscount: number; linePcts: number[]; discount: number; goodsAfter: number; freight: number; surcharge: number; surchargePct: number; exGst: number; gst: number; total: number; lineTotals: number[] };
 export type LogEntry = { id: string; kind: 'call' | 'email' | 'visit' | 'note' | 'system'; note: string; at: string; by: string | null };
 export type FollowUp = { id: string; dueOn: string; who: { id: string; name: string } | null; doneOn: string | null; doneBy: string | null; doneNote: string | null };
+export type DearRow = { sku: string; name: string; status: 'same' | 'added' | 'removed' | 'qty'; radarQty: number; dearQty: number };
 export type Order = {
+  dearDiff?: { rows: DearRow[]; added: number; removed: number; changed: number } | null;
   id: string; number: string; kind: 'order' | 'quote'; status: 'draft' | 'sent' | 'cancelled'; stage: string; stageLabel: string; show: Show; customer: Customer; newCustomer: boolean;
   orderDate: string; reference: string; customerPo: string | null; notes: string | null; repId: string | null; repName: string | null;
   contact: { name: string | null; email: string | null; phone: string | null; address: string | null };

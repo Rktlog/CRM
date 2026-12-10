@@ -101,6 +101,7 @@ export type EmailOrder = {
   customer: { name: string; isNew: boolean; region: string | null; contact: string | null; email: string | null; phone: string | null; address: string | null; terms: string | null };
   lines: { sku: string; name: string; qty: number; price: number; lineTotal: number; stock: string; pct?: number; note?: string | null }[];
   totals: Totals; notes: string | null; version: number; chargesInFile: boolean;
+  changes?: string[];   // what was amended since sales last got it
   dearReference?: string; payBy?: string | null; offersNote?: string[]; freightNote?: string | null;
   payment?: { mode: 'later' | 'paid'; method: 'bank' | 'card' | null; amount: number | null; proofName: string | null } | null;
 };
@@ -115,9 +116,29 @@ export function paymentLines(o: Pick<EmailOrder, 'kind' | 'payment'>): string[] 
   ];
   return [`PAYMENT: not paid yet. Please send the customer ${o.kind === 'quote' ? 'the quote' : 'the invoice and payment details'}, then press Done in Radar (Trade Shows, the show, To action).`, ''];
 }
+/** What changed between the lines before and after an amendment, in plain words. Free bonus lines are worked out again by the offers, so they are left out. */
+export function lineChanges(before: { sku: string; name: string; qty: number; kind?: string }[], after: { sku: string; name: string; qty: number; kind?: string }[]): string[] {
+  const key = (l: { sku: string; kind?: string }) => `${l.kind === 'bundle' ? 'b' : 'n'}|${l.sku.toUpperCase()}`;
+  const sum = (ls: typeof before) => { const m = new Map<string, { sku: string; name: string; qty: number }>(); for (const l of ls) if (l.kind !== 'gift') { const e = m.get(key(l)); if (e) e.qty += l.qty; else m.set(key(l), { sku: l.sku, name: l.name, qty: l.qty }); } return m; };
+  const a = sum(before), b = sum(after), out: string[] = [];
+  for (const [k, n] of b) { const o = a.get(k); if (!o) out.push(`Added ${n.qty} x ${n.sku} ${n.name}`); else if (o.qty !== n.qty) out.push(`Changed ${n.sku} ${n.name} from ${o.qty} to ${n.qty}`); }
+  for (const [k, o] of a) if (!b.has(k)) out.push(`Removed ${o.qty} x ${o.sku} ${o.name}`);
+  return out;
+}
+export type DearRow = { sku: string; name: string; status: 'same' | 'added' | 'removed' | 'qty'; radarQty: number; dearQty: number };
+/** The lines the rep wrote against the lines in the linked DEAR order, by SKU. Charge lines (freight, card surcharge) are left out: DEAR has them and Radar keeps them as totals. */
+export function compareWithDear(radar: { sku: string; name: string; qty: number }[], dear: { sku: string; name: string; qty: number }[], ignore: (string | null)[]): { rows: DearRow[]; added: number; removed: number; changed: number } {
+  const skip = new Set(ignore.filter(Boolean).map(x => x!.toUpperCase()));
+  const sum = (ls: typeof radar) => { const m = new Map<string, { sku: string; name: string; qty: number }>(); for (const l of ls) { const k = l.sku.toUpperCase(); if (skip.has(k)) continue; const e = m.get(k); if (e) e.qty += l.qty; else m.set(k, { sku: l.sku, name: l.name, qty: l.qty }); } return m; };
+  const r = sum(radar), d = sum(dear), rows: DearRow[] = [];
+  for (const [k, x] of r) { const y = d.get(k); rows.push({ sku: x.sku, name: x.name, radarQty: x.qty, dearQty: y?.qty ?? 0, status: !y || y.qty <= 0 ? 'removed' : y.qty !== x.qty ? 'qty' : 'same' }); }
+  for (const [k, y] of d) if (!r.has(k) && y.qty > 0) rows.push({ sku: y.sku, name: y.name, radarQty: 0, dearQty: y.qty, status: 'added' });
+  return { rows, added: rows.filter(x => x.status === 'added').length, removed: rows.filter(x => x.status === 'removed').length, changed: rows.filter(x => x.status === 'qty').length };
+}
 export function salesEmail(o: EmailOrder): { subject: string; body: string } {
   const c = o.customer, t = o.totals, what = o.kind === 'quote' ? 'Quote' : 'Order';
   const body = [
+    ...(o.version > 1 && o.changes?.length ? ['AMENDED: this was changed after you first got it. What changed:', ...o.changes.map(x => `  ${x}`), 'If it is already in DEAR, please change the DEAR order to match. If it is not in DEAR yet, use this new file. Please do not enter it twice.', ''] : []),
     `${o.version > 1 ? 'UPDATED: ' : ''}A trade show ${o.kind} was written in Radar at ${o.showName}. Please enter it in DEAR${o.kind === 'quote' ? ' as a quote' : ''}.`, '',
     `REFERENCE TO USE: ${o.dearReference ?? o.reference}`, ...(o.dearReference ? [`Radar reference: ${o.reference}`] : []), ...(o.customerPo ? [`Customer's PO: ${o.customerPo}`] : []), `Radar ${what.toLowerCase()}: ${o.number}, ${ddmmyyyy(o.orderDate)}, by ${o.repName ?? 'unknown'}`, '',
     'CUSTOMER' + (c.isNew ? ' (NEW: not in DEAR yet, please set them up with this exact name)' : ''),
