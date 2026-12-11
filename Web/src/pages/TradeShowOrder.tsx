@@ -12,6 +12,7 @@ import { $, errMsg, shortDay, STAGE_TONE, type Incoming, type Order, type Produc
 import { liveStock as stockFor, liveTotals, packProblem } from '../lib/tsLive';
 import { applyOffers, freightFor, type Offer } from '../lib/tsOffers';
 import { PAY_TONE } from '../lib/tsExtra';
+import { AU_STATES, EMPTY_ADDRESS, addressProblem, composeAddress, parseAddress, type AddressBoxes } from '../lib/tsAddress';
 import { FreightPanel, OffersPanel } from '../components/TsOrderOffers';
 
 // A trade show order or quote. While it is being written: search products (stock free to sell, and what is coming when it is short),
@@ -43,7 +44,7 @@ export default function TradeShowOrder() {
   const [po, setPo] = useState('');
   const [notes, setNotes] = useState('');
   const [otherAddr, setOtherAddr] = useState(false);   // "deliver to a different address"
-  const [addr, setAddr] = useState('');
+  const [addr, setAddr] = useState<AddressBoxes>({ ...EMPTY_ADDRESS });
   const [dearNo, setDearNo] = useState('');
   const [busy, setBusy] = useState(false);
   const [fr, setFr] = useState({ regionType: 'Metro', largeItems: false, pantone: false });
@@ -63,7 +64,7 @@ export default function TradeShowOrder() {
 
   const show = useCallback((x: Order) => {
     setO(x); setLines(x.lines.filter(l => l.kind !== 'gift').map(l => ({ sku: l.sku, name: l.name, brand: l.brand, kind: l.kind === 'bundle' ? 'bundle' as const : 'normal' as const, offerId: l.offerId, qty: l.qty, comment: l.comment ?? '', price: l.price, increment: l.increment, available: l.stock?.available ?? 0, pending: l.stock?.pending ?? 0, incoming: l.stock?.incoming ?? null, eta: l.stock?.eta ?? null }))); setDirty(false);
-    setDisc({ kind: x.discount?.kind ?? 'pct', value: x.discount ? String(x.discount.value) : '' }); setFreight(x.freight ? String(x.freight) : ''); setRef(x.dearReference); setPo(x.customerPo ?? ''); setNotes(x.notes ?? ''); setAddr(x.contact.address ?? ''); setOtherAddr(!!x.contact.address && x.contact.address.trim() !== (x.customer.address ?? '').trim());
+    setDisc({ kind: x.discount?.kind ?? 'pct', value: x.discount ? String(x.discount.value) : '' }); setFreight(x.freight ? String(x.freight) : ''); setRef(x.dearReference); setPo(x.customerPo ?? ''); setNotes(x.notes ?? ''); setAddr(parseAddress(x.contact.address)); setOtherAddr(!!x.contact.address && x.contact.address.trim() !== (x.customer.address ?? '').trim());
     setFr({ regionType: x.freightInfo.regionType, largeItems: x.freightInfo.largeItems, pantone: x.freightInfo.pantone }); setFrAuto(!x.freightInfo.manual);
   }, []);
   const load = useCallback(() => { apiGet(`/tradeshow/orders/${id}`, { fresh: true }).then((d: { order: Order }) => { show(d.order); setErr(null); }).catch(e => setErr(errMsg(e))); }, [id, show]);
@@ -92,7 +93,7 @@ export default function TradeShowOrder() {
   }
   const body = () => ({ lines: lines.map(l => ({ sku: l.sku, qty: l.qty, comment: l.comment, kind: l.kind, offerId: l.offerId })), freight: freight || 0, notes, customerPo: po, reference: ref,
     regionType: fr.regionType, largeItems: fr.largeItems, pantone: fr.pantone, freightEdited: !frAuto,
-    ...(o ? { deliveryAddress: otherAddr && addr.trim() ? addr.trim() : (o.customer.address ?? '') } : {}),
+    ...(o ? { deliveryAddress: (otherAddr ? composeAddress(addr) : null) ?? (o.customer.address ?? '') } : {}),
     ...(isManager ? { discount: disc.value ? { kind: disc.kind, value: disc.value } : null } : {}) });
   const save = (extra: object = {}) => act(() => apiPatch(`/tradeshow/orders/${id}`, { ...body(), ...extra }), 'Saved.');
   const payHere = !!o && o.kind === 'order' && o.handoffReady;   // the payment step shows on orders, once the database has the table for it
@@ -170,11 +171,20 @@ export default function TradeShowOrder() {
           {draft && mine && (
             <div style={{ marginTop: 8, display: 'grid', gap: 6, fontSize: 13.5 }}>
               {!otherAddr && <div>Delivers to: {o.customer.address ? o.customer.address : <span className="acct-region">no address saved for this customer</span>}</div>}
-              <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={otherAddr} disabled={busy} onChange={e => { setOtherAddr(e.target.checked); if (e.target.checked && !addr.trim()) setAddr(''); setDirty(true); }} /> Deliver to a different address</label>
-              {otherAddr && <>
-                <input style={{ ...field, width: '100%' }} value={addr} disabled={busy} maxLength={300} placeholder="Street, suburb, state, postcode" aria-label="Delivery address" onChange={e => { setAddr(e.target.value); setDirty(true); }} />
-                <div className="acct-region" style={{ fontSize: 12.5 }}>Freight uses the postcode at the end of this address. Press Save to update it.</div>
-              </>}
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={otherAddr} disabled={busy} onChange={e => { setOtherAddr(e.target.checked); if (e.target.checked && !composeAddress(addr)) setAddr(parseAddress(o.customer.address)); setDirty(true); }} /> Deliver to a different address</label>
+              {otherAddr && <div style={{ display: 'grid', gap: 8 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 8 }}>
+                  {([['business', 'Business name', 80], ['contact', 'Contact number', 30], ['street', 'Street', 100], ['suburb', 'Suburb', 50]] as const).map(([k, label, max]) => (
+                    <label key={k} style={{ display: 'grid', gap: 3, fontSize: 13 }}>{label}<input style={field} value={addr[k]} disabled={busy} maxLength={max} onChange={e => { setAddr({ ...addr, [k]: e.target.value }); setDirty(true); }} /></label>
+                  ))}
+                  <label style={{ display: 'grid', gap: 3, fontSize: 13 }}>State<input style={field} list="au-states" value={addr.state} disabled={busy} maxLength={20} onChange={e => { setAddr({ ...addr, state: e.target.value }); setDirty(true); }} /></label>
+                  <label style={{ display: 'grid', gap: 3, fontSize: 13 }}>Postcode<input style={field} inputMode="numeric" value={addr.postcode} disabled={busy} maxLength={10} onChange={e => { setAddr({ ...addr, postcode: e.target.value }); setDirty(true); }} /></label>
+                  <label style={{ display: 'grid', gap: 3, fontSize: 13 }}>Country<input style={field} value={addr.country} disabled={busy} maxLength={40} onChange={e => { setAddr({ ...addr, country: e.target.value }); setDirty(true); }} /></label>
+                </div>
+                <datalist id="au-states">{AU_STATES.map(st => <option key={st} value={st} />)}</datalist>
+                {addressProblem(addr) ? <div className="acct-region" style={{ fontSize: 12.5, color: 'var(--red, #b3261e)' }}>{addressProblem(addr)} Until it is complete, the order keeps the customer's saved address.</div>
+                  : <div className="acct-region" style={{ fontSize: 12.5 }}>Freight uses this state and postcode. Press Save to update it.</div>}
+              </div>}
             </div>
           )}
         </div>
