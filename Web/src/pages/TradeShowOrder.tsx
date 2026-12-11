@@ -266,7 +266,7 @@ export default function TradeShowOrder() {
               {!isManager && draft && <span className="acct-region" style={{ fontSize: 12.5 }}>Managers give discounts</span>}
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><span style={{ fontSize: 13, width: 70 }}>Freight</span><input inputMode="decimal" style={{ ...field, width: 120 }} value={freightShown} placeholder="0.00" disabled={!draft || !mine} onChange={e => { setFreight(e.target.value); setFrAuto(false); setDirty(true); }} /><span className="acct-region" style={{ fontSize: 12.5 }}>ex GST</span></div>
-            {draft && mine && <FreightPanel state={fi.state} regionType={fr.regionType} largeItems={fr.largeItems} pantone={fr.pantone} manual={!frAuto} note={calc ? calc.note : fi.note} cfg={fi.cfg} canEdit={!busy}
+            {draft && mine && <FreightPanel state={fi.state} regionType={fr.regionType} largeItems={fr.largeItems} pantone={fr.pantone} manual={!frAuto} note={calc ? calc.note : fi.note} cfg={fi.cfg} canEdit={!busy} hint={fi.zoneHint}
               onChange={p => { setFr(f => ({ ...f, ...p })); setDirty(true); }}
               onReset={() => { setFrAuto(true); act(() => apiPatch(`/tradeshow/orders/${id}`, { ...body(), freightEdited: false, freightReset: true }), 'Freight worked out again.'); }}
               onQuoteNz={() => act(() => apiPatch(`/tradeshow/orders/${id}`, { ...body(), freightEdited: false, freightReset: true, freightNz: true }), 'Australia Post price added.')} />}

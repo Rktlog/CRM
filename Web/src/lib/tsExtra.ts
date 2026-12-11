@@ -6,7 +6,7 @@ export type Payment = { status: 'cancelled' | 'not_in_dear' | 'not_invoiced' | '
 export type OrderPlus = {
   dearReference: string;
   offers: Offer[]; applied: { offerId: string; name: string; text: string }[]; prompts: { offerId: string; text: string }[]; payBy: string | null; payByOverdue: boolean;
-  freightInfo: { regionType: string; largeItems: boolean; pantone: boolean; manual: boolean; note: string | null; state: string | null; cfg: FreightCfg; customRates: boolean };
+  freightInfo: { regionType: string; zoneHint?: { postcode: string; zone: string; category: string } | null; largeItems: boolean; pantone: boolean; manual: boolean; note: string | null; state: string | null; cfg: FreightCfg; customRates: boolean };
   payment: Payment;
 };
 export type QueueRow = {
