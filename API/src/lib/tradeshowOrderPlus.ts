@@ -3,6 +3,7 @@
 // payment stands. tradeshow.ts calls these; this file does not import tradeshow.ts.
 import { createHash } from 'node:crypto';
 import { prisma } from './prisma';
+import { postcodeOf, zoneForPostcode } from './auPostZones';
 import { wholesalePrice } from './pricing';
 import { freightQuote } from './aiFreight';
 import { totals, TsError, round2 } from './tradeshowCore';
@@ -65,6 +66,19 @@ export async function loadFreightCfg(): Promise<{ cfg: FreightCfg; custom: boole
   } catch (e) { if (!missingTable(e, 'ts_freight_cfg')) throw e; }
   return { cfg: DEFAULT_FREIGHT, custom: false };
 }
+/**
+ * Which zone the freight uses. If the rep changed the zone, that wins. Otherwise, while the order is still on the default (Metro), the zone comes from the delivery
+ * postcode on Australia Post's list. A zone the rep set to Regional or Rural stays as set. (Metro picked by hand on a Regional postcode does not stick: type the freight in
+ * for a special price.) The hint is what the list says for the postcode, whether or not it was used.
+ */
+export function pickZone(stored: string | null | undefined, sent: unknown, address: string | null | undefined) {
+  const base = REGION_TYPES.includes(String(stored)) ? String(stored) : 'Metro';
+  const postcode = postcodeOf(address), hit = zoneForPostcode(postcode);
+  const hint = hit && postcode ? { postcode, zone: hit.zone as string, category: hit.category as string } : null;
+  if (typeof sent === 'string' && REGION_TYPES.includes(sent) && sent !== base) return { zone: sent, from: 'rep' as const, hint };
+  if (base === 'Metro' && hint && hint.zone !== 'Metro') return { zone: hint.zone, from: 'postcode' as const, hint };
+  return { zone: base, from: 'kept' as const, hint };
+}
 type Quote = (ctx: { rep: { id: string; role: string }; today: string }, input: any) => Promise<string>;
 /**
  * Works out the freight for a draft order and saves it, unless someone typed it in (then Radar leaves it alone until they press "work it out again").
@@ -74,7 +88,7 @@ type Quote = (ctx: { rep: { id: string; role: string }; today: string }, input: 
 export async function autoFreight(oid: string, rep: { id: string; role: string }, b: any, quote: Quote = freightQuote): Promise<void> {
   const [o] = await prisma.$queryRaw<any[]>`select o.*, a.region from crm.ts_orders o join crm.accounts a on a.id = o.account_id where o.id = ${oid}::uuid`;
   if (!o) return;
-  const regionType = typeof b?.regionType === 'string' && REGION_TYPES.includes(b.regionType) ? b.regionType : o.region_type;
+  const picked = pickZone(o.region_type, b?.regionType, o.delivery_address), regionType = picked.zone;
   const large = typeof b?.largeItems === 'boolean' ? b.largeItems : o.large_items, pantone = typeof b?.pantone === 'boolean' ? b.pantone : o.pantone;
   const edited = b?.freightEdited === true, reset = b?.freightReset === true;
   const manual = reset ? false : edited ? true : o.freight_manual;
@@ -86,7 +100,8 @@ export async function autoFreight(oid: string, rep: { id: string; role: string }
     freight: 0, cardPayment: false, surchargePct: null, gstRate: Number(o.gst_rate) });
   const { cfg } = await loadFreightCfg();
   const f = freightFor(cfg, { state: o.region, region: regionType, orderIncGst: t.goodsAfter * (1 + Number(o.gst_rate)), large, pantone });
-  if (f.how === 'calculator') { await prisma.$queryRaw`update crm.ts_orders set freight = ${f.amount}::numeric, freight_note = ${f.note}, freight_sig = null where id = ${oid}::uuid`; return; }
+  const note = picked.from === 'postcode' && picked.hint ? `${f.note}. Zone from postcode ${picked.hint.postcode} (${picked.hint.category} on the Australia Post list).` : f.note;
+  if (f.how === 'calculator') { await prisma.$queryRaw`update crm.ts_orders set freight = ${f.amount}::numeric, freight_note = ${note}, freight_sig = null where id = ${oid}::uuid`; return; }
   if (f.how === 'unknown') { await prisma.$queryRaw`update crm.ts_orders set freight_note = ${f.note} where id = ${oid}::uuid`; return; }
   // New Zealand: Australia Post. Only asked again when the goods change, or when the person presses the button.
   if (String(o.region).toUpperCase() !== 'NZ' || !lines.length) { await prisma.$queryRaw`update crm.ts_orders set freight_note = 'Overseas: type the freight in.' where id = ${oid}::uuid`; return; }
@@ -126,11 +141,12 @@ export async function orderPlus(o: any, lines: { sku: string; name: string; bran
   const pay = paymentOf(stage, t.total, o.dear_invoiced == null ? null : Number(o.dear_invoiced), o.dear_due == null ? null : Number(o.dear_due));
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Australia/Melbourne' });
   const payBy = day(o.pay_by) ?? r.payBy;
+  const zone = pickZone(o.region_type, undefined, o.delivery_address);
   return {
     dearReference: o.dear_reference ?? o.reference,
     offers: offers.filter(x => x.active), applied: r.applied, prompts: r.prompts, payBy,
     payByOverdue: !!payBy && payBy < today && pay.status !== 'paid' && pay.status !== 'cancelled',
-    freightInfo: { regionType: o.region_type ?? 'Metro', largeItems: !!o.large_items, pantone: !!o.pantone, manual: !!o.freight_manual, note: o.freight_note ?? null, state: region, cfg, customRates: custom },
+    freightInfo: { regionType: zone.zone, zoneHint: zone.hint, largeItems: !!o.large_items, pantone: !!o.pantone, manual: !!o.freight_manual, note: o.freight_note ?? null, state: region, cfg, customRates: custom },
     payment: pay,
   };
 }

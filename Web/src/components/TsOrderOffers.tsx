@@ -39,8 +39,8 @@ export function OffersPanel({ offers, applied, prompts, payBy, payByOverdue, can
 }
 
 /** Freight: worked out from the state and the order (the team's calculator), or Australia Post for New Zealand. Change it by hand, or work it out again. */
-export function FreightPanel({ state, regionType, largeItems, pantone, manual, note, cfg, canEdit, onChange, onReset, onQuoteNz }: {
-  state: string | null; regionType: string; largeItems: boolean; pantone: boolean; manual: boolean; note: string | null; cfg: FreightCfg; canEdit: boolean;
+export function FreightPanel({ state, regionType, largeItems, pantone, manual, note, cfg, canEdit, hint, onChange, onReset, onQuoteNz }: {
+  state: string | null; regionType: string; largeItems: boolean; pantone: boolean; manual: boolean; note: string | null; cfg: FreightCfg; canEdit: boolean; hint?: { postcode: string; zone: string; category: string } | null;
   onChange: (p: { regionType?: string; largeItems?: boolean; pantone?: boolean }) => void; onReset: () => void; onQuoteNz: () => void;
 }) {
   const nz = String(state ?? '').toUpperCase() === 'NZ', overseas = nz || String(state ?? '').toUpperCase() === 'INTL';
@@ -54,6 +54,7 @@ export function FreightPanel({ state, regionType, largeItems, pantone, manual, n
           <label style={{ display: 'flex', gap: 5, alignItems: 'center' }}><input type="checkbox" checked={pantone} disabled={!canEdit} onChange={e => onChange({ pantone: e.target.checked })} /> Pantone Living</label>
         </div>
       )}
+      {!overseas && hint && <div className="acct-region" style={{ fontSize: 12.5 }}>Postcode {hint.postcode} is {hint.zone} on the Australia Post list{hint.zone !== regionType ? `. This order is set to ${regionType}.` : '.'}</div>}
       {note && <div className="acct-region" style={{ fontSize: 12.5 }}>{manual ? 'Typed in by hand.' : note}</div>}
       <div style={{ display: 'flex', gap: 10 }}>
         {canEdit && manual && !nz && <button type="button" className="link-btn" onClick={onReset}>Work it out again</button>}
