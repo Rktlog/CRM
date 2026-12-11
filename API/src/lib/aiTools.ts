@@ -165,7 +165,7 @@ Dates are YYYY-MM-DD. Adding up (groupBy) totals the number and money columns fo
   },
   {
     name: 'query_data',
-    description: `Read any other part of the CRM's saved data: balances owing, unpaid invoices, orders to ship, quotes, the team log, the planner, credit, stock on order, conversion, the team and targets. It reads only what the person can see. Returns a summary and the first rows.
+    description: `Read any other part of the CRM's saved data: balances owing, unpaid invoices, orders to ship, quotes, the team log, the planner, credit, stock on order, conversion, the team and targets. It reads only what the person can see. Returns a summary and the first rows (up to 100). For a long list (every customer, for example) use create_file with data, which writes every row.
 ${DATA_HELP}
 Put the options in args, for example {"dataset":"balances_owing","args":{"state":"VIC","minDaysOverdue":30}}. For sales lines, products and customers use run_report.`,
     input_schema: {

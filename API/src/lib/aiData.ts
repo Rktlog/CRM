@@ -130,7 +130,7 @@ const DATASETS: Dataset[] = [
   {
     key: 'sales_invoiced',
     blurb: 'SALES AS THE SALES DATA PAGE COUNTS THEM: each issued tax invoice on its invoice date, goods ex GST (no freight or card surcharge), with credit notes taken off. Use this for any question about how much was sold, by month, customer, rep or state. Its totals match the Sales Data page. (run_report sales lines add up order lines by order date, so they will not match: use that only for products, brands and units.)',
-    args: 'from, to (YYYY-MM-DD, by invoice date; default this financial year from 1 July to today), by (month, customer, rep, state or invoice; default month), state, rep (part of the name), customer (part of the name)',
+    args: 'from, to (YYYY-MM-DD, by invoice date; default this financial year from 1 July to today), by (month, customer, rep, state or invoice; default month), state, rep (part of the name), customer (part of the name). For two periods side by side (like this year against last year) add compareFrom and compareTo (YYYY-MM-DD) with by customer, rep or state: every customer gets one row with both periods, the change and the percent. In create_file use data: {dataset:"sales_invoiced", args} to get ALL rows, not just 100',
     async run(ctx, a) {
       const from = isDay(a.from) ? a.from : (() => { const y = Number(ctx.today.slice(0, 4)), m = Number(ctx.today.slice(5, 7)); return `${m >= 7 ? y : y - 1}-07-01`; })();
       const to = isDay(a.to) ? a.to : ctx.today;
@@ -145,6 +145,21 @@ const DATASETS: Dataset[] = [
       };
       const summary = { from, to, total, invoices: rows.filter(r => r.kind === 'Invoice').length, creditNotes: rows.filter(r => r.kind === 'Credit note').length, creditNotesTotal: credits,
         basis: 'Invoiced goods ex GST by invoice date, credit notes taken off, as on the Sales Data page' + (ctx.rep.role === 'manager' && !a.state && !a.rep && !a.customer ? ' (marketing and warranty orders are included in the whole-company total, as there)' : '') };
+      // Two periods side by side (for example 2025 and 2026): one row for every customer, rep or state, not just the biggest.
+      if (isDay(a.compareFrom) && isDay(a.compareTo) && by !== 'invoice' && by !== 'month') {
+        const rows2 = await helpers.invoicedSales(ctx.rep, { from: a.compareFrom, to: a.compareTo, states: regionsFrom(a.state), repName: text(a.rep) || undefined, customer: text(a.customer) || undefined });
+        const key = (r: (typeof rows)[number]) => (by === 'customer' ? r.customer : by === 'rep' ? r.rep : r.state) || '(none)';
+        const m = new Map<string, { state: string; first: number; second: number }>();
+        const add = (list: typeof rows, which: 'first' | 'second') => { for (const r of list) { const k = key(r); const g = m.get(k) ?? { state: r.state ?? '', first: 0, second: 0 }; g[which] += r.amount; if (!g.state && r.state) g.state = r.state; m.set(k, g); } };
+        add(rows, 'first'); add(rows2, 'second');
+        const out = [...m.entries()].map(([k, g]) => { const d = g.second - g.first;
+          return { group: k, state: g.state, first: cents(g.first), second: cents(g.second), change: cents(d), changePct: g.first > 0 ? Math.round((d / g.first) * 1000) / 10 : null }; })
+          .sort((x, y) => y.second - x.second);
+        const first = cents(rows.reduce((t, r) => t + r.amount, 0)), second = cents(rows2.reduce((t, r) => t + r.amount, 0));
+        return { columns: [{ key: 'group', label: { customer: 'Customer', rep: 'Rep', state: 'State' }[by as 'customer'] }, ...(by === 'customer' ? cols('state:State') : []), ...cols(`first:Sales ${from} to ${to}`, `second:Sales ${a.compareFrom} to ${a.compareTo}`, 'change:Change $', 'changePct:Change %')], rows: out,
+          summary: { rows: out.length, firstPeriod: { from, to, total: first }, secondPeriod: { from: a.compareFrom, to: a.compareTo, total: second }, change: cents(second - first), changePct: first > 0 ? Math.round(((second - first) / first) * 1000) / 10 : null,
+            note: 'Ex GST by invoice date, credit notes taken off. changePct is blank where the first period had no sales. Use create_file with this data set to get every row in a file.' } };
+      }
       if (by === 'invoice') {
         const out = rows.sort((x, y) => y.date.localeCompare(x.date)).slice(0, 2000).map(r => ({ date: r.date, customer: r.customer, state: r.state, rep: r.rep, order: r.number, invoice: r.invoice, kind: r.kind, counted: r.counted, amount: r.amount }));
         return { columns: cols('date:Date', 'customer:Customer', 'state:State', 'rep:Rep', 'order:Order', 'invoice:Invoice or credit note', 'kind:Kind', 'counted:Counted as', 'amount:Goods ex GST'), rows: out, summary };
