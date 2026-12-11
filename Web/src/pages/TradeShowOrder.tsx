@@ -183,7 +183,14 @@ export default function TradeShowOrder() {
                 </div>
                 <datalist id="au-states">{AU_STATES.map(st => <option key={st} value={st} />)}</datalist>
                 {addressProblem(addr) ? <div className="acct-region" style={{ fontSize: 12.5, color: 'var(--red, #b3261e)' }}>{addressProblem(addr)} Until it is complete, the order keeps the customer's saved address.</div>
-                  : <div className="acct-region" style={{ fontSize: 12.5 }}>Freight uses this state and postcode. Press Save to update it.</div>}
+                  : <div className="acct-region" style={{ fontSize: 12.5 }}>Freight uses this state and postcode. Press Save address to keep it.</div>}
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <button type="button" className="btn" disabled={busy || !!addressProblem(addr)} onClick={() => { void save(); }}>Save address</button>
+                  {dirty && <span className="acct-region" style={{ fontSize: 12.5 }}>Not saved yet.</span>}
+                </div>
+                {o.contact.address && o.contact.address.trim() !== (o.customer.address ?? '').trim() && (
+                  <div style={{ fontSize: 13.5 }}><b>Saved delivery address:</b> {o.contact.address}</div>
+                )}
               </div>}
             </div>
           )}
