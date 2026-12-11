@@ -18,20 +18,20 @@ export default function LiewoodOrder() {
   const me = useMe(), isManager = me?.role === 'manager';
   const [o, setO] = useState<Order | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: '', eta: '', poNumber: '', notes: '', catalogueUrl: '' });
+  const [form, setForm] = useState({ name: '', eta: '', poNumber: '', notes: '', catalogueLinks: '' });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [filter, setFilter] = useState<'all' | 'issues'>('all');
   const pdfInput = useRef<HTMLInputElement>(null);
 
-  const show = useCallback((x: Order) => { setO(x); setForm({ name: x.name ?? '', eta: x.eta ?? '', poNumber: x.poNumber ?? '', notes: x.notes ?? '', catalogueUrl: x.catalogueUrl ?? '' }); }, []);
+  const show = useCallback((x: Order) => { setO(x); setForm({ name: x.name ?? '', eta: x.eta ?? '', poNumber: x.poNumber ?? '', notes: x.notes ?? '', catalogueLinks: x.catalogueLinks.join('\n') }); }, []);
   const load = useCallback(() => { apiGet(`/liewood/orders/${id}`, { fresh: true }).then((d: { order: Order }) => { show(d.order); setErr(null); }).catch((e: Error) => setErr(e.message)); }, [id, show]);
   useEffect(() => { load(); }, [load]);
 
   async function save(extra: Record<string, unknown> = {}) {
     if (busy) return;
     setBusy(true); setMsg(null);
-    try { const d: { order: Order } = await apiPatch(`/liewood/orders/${id}`, { ...form, catalogueUrl: undefined, ...(form.catalogueUrl.trim() !== (o?.catalogueUrl ?? '') ? { catalogueUrl: form.catalogueUrl } : {}), ...extra }); show(d.order); setMsg({ ok: true, text: 'Saved.' }); }
+    try { const d: { order: Order } = await apiPatch(`/liewood/orders/${id}`, { ...form, catalogueLinks: undefined, ...(form.catalogueLinks.trim() !== (o?.catalogueLinks ?? []).join('\n') ? { catalogueLinks: form.catalogueLinks } : {}), ...extra }); show(d.order); setMsg({ ok: true, text: 'Saved.' }); }
     catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
   }
   async function addPdf(f: File) {
@@ -68,9 +68,9 @@ export default function LiewoodOrder() {
             <label style={label}>Name (what the team calls it)<input style={field} value={form.name} disabled={!isManager} placeholder="1.27 SS27 China" onChange={e => setForm({ ...form, name: e.target.value })} /></label>
             <label style={label}>ETA (as Liewood gave it)<input style={field} value={form.eta} disabled={!isManager} placeholder="April 2027" onChange={e => setForm({ ...form, eta: e.target.value })} /></label>
             <label style={label}>DEAR purchase order<input style={field} value={form.poNumber} disabled={!isManager} placeholder="PO-00089" onChange={e => setForm({ ...form, poNumber: e.target.value })} /></label>
-            <label style={label}>Catalogue link (for pitching products not in DEAR yet)<input style={field} value={form.catalogueUrl} disabled={!isManager} placeholder="https://drive.google.com/file/d/..." onChange={e => setForm({ ...form, catalogueUrl: e.target.value })} /></label>
-            {o.catalogueUrl && <div><a className="btn secondary" href={o.catalogueUrl} target="_blank" rel="noopener noreferrer">Open catalogue</a></div>}
-            {isManager && <div className="acct-region" style={{ fontSize: 12.5 }}>In Google Drive, share the file as "Anyone with the link can view", so the team can open it in front of a customer.</div>}
+            {isManager && <label style={label}>Catalogue links (for pitching products not in DEAR yet, one link on each line)<textarea style={{ ...field, minHeight: 60 }} value={form.catalogueLinks} placeholder="https://drive.google.com/file/d/..." onChange={e => setForm({ ...form, catalogueLinks: e.target.value })} /></label>}
+            {o.catalogueLinks.length > 0 && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{o.catalogueLinks.map((u, i) => <a key={u} className="btn secondary" href={u} target="_blank" rel="noopener noreferrer">{o.catalogueLinks.length > 1 ? `Open catalogue ${i + 1}` : 'Open catalogue'}</a>)}</div>}
+            {isManager && <div className="acct-region" style={{ fontSize: 12.5 }}>In Google Drive, share each file as "Anyone with the link can view", so the team can open it in front of a customer.</div>}
             <label style={label}>Notes<textarea style={{ ...field, minHeight: 60 }} value={form.notes} disabled={!isManager} onChange={e => setForm({ ...form, notes: e.target.value })} /></label>
             {isManager && <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
               <button type="button" className="btn" disabled={busy} onClick={() => save()}>{busy ? 'Saving…' : 'Save'}</button>

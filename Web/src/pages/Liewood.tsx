@@ -90,7 +90,7 @@ export default function Liewood() {
               <tbody>
                 {shown.map(o => (
                   <tr key={o.id} style={{ opacity: o.closed ? 0.6 : 1 }}>
-                    <td style={td}><Link to={`/liewood/${o.id}`}><b>{o.soNumber}</b></Link>{o.catalogueUrl && <div><a href={o.catalogueUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize: 12.5 }}>Catalogue</a></div>}</td>
+                    <td style={td}><Link to={`/liewood/${o.id}`}><b>{o.soNumber}</b></Link>{o.catalogueLinks.length > 0 && <div style={{ fontSize: 12.5 }}>{o.catalogueLinks.map((u, i) => <span key={u}>{i > 0 && ' · '}<a href={u} target="_blank" rel="noopener noreferrer">{o.catalogueLinks.length > 1 ? `Catalogue ${i + 1}` : 'Catalogue'}</a></span>)}</div>}</td>
                     <td style={td}>{o.name ?? <span className="acct-region">{o.season ? `Season ${o.season}` : ''}</span>}</td>
                     <td style={td}>{o.eta ?? ''}{o.overdue && <> <span className="pill rust">Late</span></>}</td>
                     <td style={td}>{o.poNumber ?? <span className="acct-region">not linked</span>}</td>

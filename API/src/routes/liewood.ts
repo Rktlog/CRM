@@ -6,7 +6,7 @@ import { importRangeList, importSeasonFile, listRange, MAX_RANGE_FILE, updateRan
 //   GET    /liewood/orders                       every order with its stage
 //   POST   /liewood/orders?replace=1             the Excel sales order as the body (application/octet-stream), its name in X-File-Name (URL-encoded)
 //   GET    /liewood/orders/:id                   one order: its lines tallied against the DEAR PO, the invoices and receipts
-//   PATCH  /liewood/orders/:id                   { name, eta, poNumber, notes, closed, catalogueUrl }
+//   PATCH  /liewood/orders/:id                   { name, eta, poNumber, notes, closed, catalogueLinks }
 //   DELETE /liewood/orders/:id
 //   POST   /liewood/orders/:id/confirmation      the PDF order confirmation as the body
 //   GET    /liewood/orders/:id/confirmation      the PDF back
