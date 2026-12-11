@@ -79,6 +79,17 @@ export function pickZone(stored: string | null | undefined, sent: unknown, addre
   if (base === 'Metro' && hint && hint.zone !== 'Metro') return { zone: hint.zone, from: 'postcode' as const, hint };
   return { zone: base, from: 'kept' as const, hint };
 }
+/** The state at the end of a delivery address ("..., QLD, 4032"), or null. */
+export function stateOfAddress(address: string | null | undefined): string | null {
+  const m = String(address ?? '').toUpperCase().match(/\b(ACT|NSW|NT|QLD|SA|TAS|VIC|WA)\b\W{0,3}\d{4}\b/);
+  return m ? m[1]! : null;
+}
+/** The state the freight rate comes from: where it is delivered, if the delivery address says so, otherwise the customer's state. Overseas customers are left alone. */
+export function freightState(region: string | null | undefined, address: string | null | undefined): string | null {
+  const r = String(region ?? '').trim().toUpperCase();
+  if (r === 'NZ' || r === 'INTL') return region ?? null;
+  return stateOfAddress(address) ?? region ?? null;
+}
 type Quote = (ctx: { rep: { id: string; role: string }; today: string }, input: any) => Promise<string>;
 /**
  * Works out the freight for a draft order and saves it, unless someone typed it in (then Radar leaves it alone until they press "work it out again").
@@ -99,7 +110,7 @@ export async function autoFreight(oid: string, rep: { id: string; role: string }
   const t = totals({ lines: lines.map(l => ({ qty: l.qty, price: Number(l.price), pct: Number(l.pct) || 0 })), discount: o.discount_kind && Number(o.discount_value) > 0 ? { kind: o.discount_kind, value: Number(o.discount_value) } : null,
     freight: 0, cardPayment: false, surchargePct: null, gstRate: Number(o.gst_rate) });
   const { cfg } = await loadFreightCfg();
-  const f = freightFor(cfg, { state: o.region, region: regionType, orderIncGst: t.goodsAfter * (1 + Number(o.gst_rate)), large, pantone });
+  const f = freightFor(cfg, { state: freightState(o.region, o.delivery_address), region: regionType, orderIncGst: t.goodsAfter * (1 + Number(o.gst_rate)), large, pantone });
   const note = picked.from === 'postcode' && picked.hint ? `${f.note}. Zone from postcode ${picked.hint.postcode} (${picked.hint.category} on the Australia Post list).` : f.note;
   if (f.how === 'calculator') { await prisma.$queryRaw`update crm.ts_orders set freight = ${f.amount}::numeric, freight_note = ${note}, freight_sig = null where id = ${oid}::uuid`; return; }
   if (f.how === 'unknown') { await prisma.$queryRaw`update crm.ts_orders set freight_note = ${f.note} where id = ${oid}::uuid`; return; }
@@ -146,7 +157,7 @@ export async function orderPlus(o: any, lines: { sku: string; name: string; bran
     dearReference: o.dear_reference ?? o.reference,
     offers: offers.filter(x => x.active), applied: r.applied, prompts: r.prompts, payBy,
     payByOverdue: !!payBy && payBy < today && pay.status !== 'paid' && pay.status !== 'cancelled',
-    freightInfo: { regionType: zone.zone, zoneHint: zone.hint, largeItems: !!o.large_items, pantone: !!o.pantone, manual: !!o.freight_manual, note: o.freight_note ?? null, state: region, cfg, customRates: custom },
+    freightInfo: { regionType: zone.zone, zoneHint: zone.hint, largeItems: !!o.large_items, pantone: !!o.pantone, manual: !!o.freight_manual, note: o.freight_note ?? null, state: freightState(region, o.delivery_address), cfg, customRates: custom },
     payment: pay,
   };
 }

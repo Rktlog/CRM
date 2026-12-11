@@ -84,16 +84,16 @@ export default function TradeShow() {
       {!s.archived && !starting && (
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 18 }}>
           <button type="button" className="btn" onClick={() => open('order')}>New order</button>
-          <button type="button" className="btn secondary" onClick={() => open('lead')}>Visited, no order</button>
+          <button type="button" className="btn secondary" onClick={() => open('lead')}>New lead</button>
           <button type="button" className="btn secondary" onClick={() => setScanning(true)}>Scan badge</button>
         </div>
       )}
       {starting && (
         <div className="card" style={{ maxWidth: 720 }}>
-          <div style={{ display: 'flex', alignItems: 'baseline' }}><div className="panel-title" style={{ flex: 1 }}>{starting === 'lead' ? 'Visited the stand, no order: who is it?' : `New ${starting}: which customer?`}</div><button type="button" className="link-btn" onClick={() => setStarting(null)}>Cancel</button></div>
+          <div style={{ display: 'flex', alignItems: 'baseline' }}><div className="panel-title" style={{ flex: 1 }}>{starting === 'lead' ? 'New lead: who is it?' : `New ${starting}: which customer?`}</div><button type="button" className="link-btn" onClick={() => setStarting(null)}>Cancel</button></div>
           {starting === 'lead' && (
             <div style={{ display: 'grid', gap: 10, marginBottom: 12 }}>
-              <div className="acct-region" style={{ fontSize: 13 }}>For a customer who came by and did not order. Choose an existing customer or add a new one. It is kept under Leads, and Radar sets a follow-up reminder for a week later.</div>
+              <div className="acct-region" style={{ fontSize: 13 }}>For someone who came by the stand and did not order. Choose an existing customer or add a new one. It is kept under Leads, and Radar sets a follow-up reminder for a week later.</div>
               <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>Brands they liked<input style={field} value={lead.brands} onChange={e => setLead({ ...lead, brands: e.target.value })} placeholder="Miffy, Liewood…" /></label>
               <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>Notes<textarea style={{ ...field, minHeight: 50 }} value={lead.notes} onChange={e => setLead({ ...lead, notes: e.target.value })} placeholder="Opening a second shop in March…" /></label>
             </div>
