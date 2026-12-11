@@ -42,6 +42,8 @@ export default function TradeShowOrder() {
   const [ref, setRef] = useState('');
   const [po, setPo] = useState('');
   const [notes, setNotes] = useState('');
+  const [otherAddr, setOtherAddr] = useState(false);   // "deliver to a different address"
+  const [addr, setAddr] = useState('');
   const [dearNo, setDearNo] = useState('');
   const [busy, setBusy] = useState(false);
   const [fr, setFr] = useState({ regionType: 'Metro', largeItems: false, pantone: false });
@@ -61,7 +63,7 @@ export default function TradeShowOrder() {
 
   const show = useCallback((x: Order) => {
     setO(x); setLines(x.lines.filter(l => l.kind !== 'gift').map(l => ({ sku: l.sku, name: l.name, brand: l.brand, kind: l.kind === 'bundle' ? 'bundle' as const : 'normal' as const, offerId: l.offerId, qty: l.qty, comment: l.comment ?? '', price: l.price, increment: l.increment, available: l.stock?.available ?? 0, pending: l.stock?.pending ?? 0, incoming: l.stock?.incoming ?? null, eta: l.stock?.eta ?? null }))); setDirty(false);
-    setDisc({ kind: x.discount?.kind ?? 'pct', value: x.discount ? String(x.discount.value) : '' }); setFreight(x.freight ? String(x.freight) : ''); setRef(x.dearReference); setPo(x.customerPo ?? ''); setNotes(x.notes ?? '');
+    setDisc({ kind: x.discount?.kind ?? 'pct', value: x.discount ? String(x.discount.value) : '' }); setFreight(x.freight ? String(x.freight) : ''); setRef(x.dearReference); setPo(x.customerPo ?? ''); setNotes(x.notes ?? ''); setAddr(x.contact.address ?? ''); setOtherAddr(!!x.contact.address && x.contact.address.trim() !== (x.customer.address ?? '').trim());
     setFr({ regionType: x.freightInfo.regionType, largeItems: x.freightInfo.largeItems, pantone: x.freightInfo.pantone }); setFrAuto(!x.freightInfo.manual);
   }, []);
   const load = useCallback(() => { apiGet(`/tradeshow/orders/${id}`, { fresh: true }).then((d: { order: Order }) => { show(d.order); setErr(null); }).catch(e => setErr(errMsg(e))); }, [id, show]);
@@ -90,6 +92,7 @@ export default function TradeShowOrder() {
   }
   const body = () => ({ lines: lines.map(l => ({ sku: l.sku, qty: l.qty, comment: l.comment, kind: l.kind, offerId: l.offerId })), freight: freight || 0, notes, customerPo: po, reference: ref,
     regionType: fr.regionType, largeItems: fr.largeItems, pantone: fr.pantone, freightEdited: !frAuto,
+    ...(o ? { deliveryAddress: otherAddr && addr.trim() ? addr.trim() : (o.customer.address ?? '') } : {}),
     ...(isManager ? { discount: disc.value ? { kind: disc.kind, value: disc.value } : null } : {}) });
   const save = (extra: object = {}) => act(() => apiPatch(`/tradeshow/orders/${id}`, { ...body(), ...extra }), 'Saved.');
   const payHere = !!o && o.kind === 'order' && o.handoffReady;   // the payment step shows on orders, once the database has the table for it
@@ -163,7 +166,17 @@ export default function TradeShowOrder() {
         <div className="card" style={{ marginBottom: 0 }}>
           <div className="panel-title">Customer</div>
           <div style={{ fontSize: 15 }}><Link to={`/accounts/${o.customer.id}`}><b>{o.customer.name}</b></Link> <span className="acct-region">{o.customer.region}</span>{o.newCustomer && <> <span className="pill teal">New</span></>}</div>
-          <div style={{ fontSize: 13.5, marginTop: 6, lineHeight: 1.6 }}>{[o.contact.name, o.contact.email, o.contact.phone].filter(Boolean).join(' · ')}{o.contact.address && <div>{o.contact.address}</div>}{o.customer.terms && <div className="acct-region">Terms: {o.customer.terms}</div>}</div>
+          <div style={{ fontSize: 13.5, marginTop: 6, lineHeight: 1.6 }}>{[o.contact.name, o.contact.email, o.contact.phone].filter(Boolean).join(' · ')}{!(draft && mine) && o.contact.address && <div>{o.contact.address}</div>}{o.customer.terms && <div className="acct-region">Terms: {o.customer.terms}</div>}</div>
+          {draft && mine && (
+            <div style={{ marginTop: 8, display: 'grid', gap: 6, fontSize: 13.5 }}>
+              {!otherAddr && <div>Delivers to: {o.customer.address ? o.customer.address : <span className="acct-region">no address saved for this customer</span>}</div>}
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={otherAddr} disabled={busy} onChange={e => { setOtherAddr(e.target.checked); if (e.target.checked && !addr.trim()) setAddr(''); setDirty(true); }} /> Deliver to a different address</label>
+              {otherAddr && <>
+                <input style={{ ...field, width: '100%' }} value={addr} disabled={busy} maxLength={300} placeholder="Street, suburb, state, postcode" aria-label="Delivery address" onChange={e => { setAddr(e.target.value); setDirty(true); }} />
+                <div className="acct-region" style={{ fontSize: 12.5 }}>Freight uses the postcode at the end of this address. Press Save to update it.</div>
+              </>}
+            </div>
+          )}
         </div>
         <div className="card" style={{ marginBottom: 0 }}>
           <div className="panel-title">Reference for DEAR</div>
