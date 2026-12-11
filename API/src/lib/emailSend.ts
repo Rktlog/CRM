@@ -48,9 +48,9 @@ export function preview(body: string, max = PREVIEW_CHARS): string {
   const t = body.replace(/\r\n|\r/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   return t.length > max ? `${t.slice(0, max).replace(/\s+\S*$/, '')}...` : t;
 }
-/** What the log says: who it went to, the subject, and the start of it. Used for the account log and the cart log. */
-export function logNote(to: string[], cc: string[], subject: string, body: string): string {
-  return `Emailed ${to.join(', ')}${cc.length ? ` (cc ${cc.join(', ')})` : ''}: ${subject}\n\n${preview(body)}`;
+/** What the log says: who it went to and the subject. Not the body. Used for the account log and the cart log. */
+export function logNote(to: string[], cc: string[], subject: string): string {
+  return `Emailed ${to.join(', ')}${cc.length ? ` (cc ${cc.join(', ')})` : ''}: ${subject}`;
 }
 export const unknownAddresses = (all: string[], known: string[]): string[] => { const k = new Set(known.map(a => a.toLowerCase())); return all.filter(a => !k.has(a.toLowerCase())); };
 const cleanSubject = (v: unknown): string | null => { const s = typeof v === 'string' ? v.trim() : ''; return s && !/[\r\n]/.test(s) && s.length <= 300 ? s : null; };
@@ -253,7 +253,7 @@ export async function sendEmail(rep: Rep, b: Record<string, unknown>, d: Deps = 
     // The log, written for the rep. If this fails the email has still gone: say so, never claim it failed.
     let activityId: string | null = null, cartLog: SendResult['cartLog'] = null, warning: string | null = null;
     try {
-      const note = logNote(to.list, cc.list, subject, body) + attachedLine(parts);
+      const note = logNote(to.list, cc.list, subject) + attachedLine(parts);
       if (target.kind === 'cart') cartLog = await logOnCart(rep.id, target.cartKey, note);
       else activityId = await logOnAccount(rep.id, target.accountId, note, `${subject}\n${body}`, target.orderId);
       await prisma.$queryRaw`update crm.email_sends set logged = true where id = ${rowId}::uuid`;
