@@ -111,6 +111,31 @@ export function normalisePo(v: unknown): string | null {
   if (!m) throw new LiewoodError('Give the DEAR purchase order number, like PO-00089.');
   return `PO-${m[1]!.padStart(5, '0')}`;
 }
+const NO_CATALOGUE_COLUMN = 'Catalogue links are not set up in the database yet. Ask whoever looks after Radar to run liewood-catalogue-link.sql.';
+export const MAX_CATALOGUE_LINKS = 10;
+/** The catalogue links as typed (one per line, or a list): empty clears them, each must be a web address starting with https://. The same link twice is kept once. */
+export function normaliseCatalogueLinks(v: unknown): string[] {
+  const raw = Array.isArray(v) ? v : typeof v === 'string' ? v.split(/\r\n|\r|\n/) : v == null ? [] : [null];
+  const out: string[] = [];
+  for (const item of raw) {
+    const s = typeof item === 'string' ? item.trim() : item == null ? '' : null;
+    if (s === null) throw new LiewoodError('Paste the catalogue links as web addresses, one on each line.');
+    if (!s) continue;
+    let u: URL | null = null; try { u = new URL(s); } catch { u = null; }
+    if (!u || u.protocol !== 'https:' || u.username || u.password || s.length > 500) throw new LiewoodError(`"${s.slice(0, 60)}" is not a web address. Each catalogue link must start with https:// (up to 500 characters), one on each line.`);
+    if (!out.includes(u.href)) out.push(u.href);
+  }
+  if (out.length > MAX_CATALOGUE_LINKS) throw new LiewoodError(`Up to ${MAX_CATALOGUE_LINKS} catalogue links on one order.`);
+  return out;
+}
+/** Catalogue links by order id. Empty if the column is not there yet, so the Liewood pages keep working before the SQL is run. */
+async function catalogueLinks(ids: string[]): Promise<Map<string, string[]>> {
+  if (!ids.length) return new Map();
+  try {
+    const rows = await prisma.$queryRaw<{ id: string; catalogue_links: string[] | null }[]>`select id, catalogue_links from crm.lw_orders where id = any(${ids}::uuid[]) and cardinality(catalogue_links) > 0`;
+    return new Map(rows.map(r => [r.id, r.catalogue_links!]));
+  } catch { return new Map(); }
+}
 export async function updateOrder(id: unknown, b: Record<string, unknown>): Promise<void> {
   if (!uuidOk(id)) throw new LiewoodError('That order was not found.', 404);
   const t = (v: unknown, max: number, what: string) => { if (v === undefined) return undefined; const s = typeof v === 'string' ? v.trim() : ''; if (s.length > max) throw new LiewoodError(`Keep the ${what} to ${max} characters.`); return s || null; };
@@ -124,6 +149,11 @@ export async function updateOrder(id: unknown, b: Record<string, unknown>): Prom
       where id = ${id}::uuid returning id`;
     if (!r.length) throw new LiewoodError('That order was not found.', 404);
   });
+  if (b.catalogueLinks !== undefined) {
+    const links = normaliseCatalogueLinks(b.catalogueLinks);
+    try { await prisma.$queryRaw`update crm.lw_orders set catalogue_links = ${links.length ? links : null}::text[], updated_at = now() where id = ${id}::uuid`; }
+    catch (e) { if (/catalogue_links/.test(String((e as any)?.message ?? e))) throw new LiewoodError(NO_CATALOGUE_COLUMN, 503); throw e; }
+  }
 }
 export async function deleteOrder(id: unknown): Promise<void> {
   if (!uuidOk(id)) throw new LiewoodError('That order was not found.', 404);
@@ -162,15 +192,16 @@ async function tallies(orders: OrderRow[]): Promise<Map<string, { lines: TallyLi
   for (const o of orders) if (!out.has(o.id)) out.set(o.id, { lines: tallyPo([{ id: o.id, lines: lines.filter(l => l.order_id === o.id && !l.display) }], null).lines, po: null, state: null, shared: [], extraOnPo: [], shortages: [] });
   return out;
 }
-export type OrderSummary = { id: string; soNumber: string; name: string | null; season: string | null; eta: string | null; poNumber: string | null; units: number; amount: number; currency: string | null; stage: OrderStage; closed: boolean; confirmation: ConfirmationCheck['status'] | 'none'; issues: number; overdue: boolean; createdAt: string };
+export type OrderSummary = { id: string; soNumber: string; name: string | null; season: string | null; eta: string | null; poNumber: string | null; units: number; amount: number; currency: string | null; stage: OrderStage; closed: boolean; confirmation: ConfirmationCheck['status'] | 'none'; issues: number; overdue: boolean; createdAt: string; catalogueLinks: string[] };
 const issuesOf = (ls: TallyLine[], hasPo: boolean) => (hasPo ? ls.filter(l => l.stage === 'not_on_po' || l.stage === 'short_on_po').length : 0);
 const isOverdue = (o: OrderRow, ls: TallyLine[]) => { const e = etaEnd(o.eta); return !!e && e < today() && ls.some(l => l.invoiced < l.qty) && !o.closed; };
 export async function listOrders(): Promise<OrderSummary[]> {
   return guard(async () => {
     const orders = await prisma.$queryRawUnsafe<OrderRow[]>(`select ${ORDER_COLS} from crm.lw_orders order by closed, created_at desc limit 500`);
     const t = await tallies(orders);
+    const links = await catalogueLinks(orders.map(o => o.id));
     return orders.map(o => { const x = t.get(o.id)!; return { id: o.id, soNumber: o.so_number, name: o.name, season: o.season, eta: o.eta, poNumber: o.po_number, units: o.total_units, amount: Number(o.total_amount), currency: o.currency, stage: orderStage(!!o.po_number && !!x.po, x.lines), closed: o.closed,
-      confirmation: o.confirmation_check?.status ?? (o.confirmation_name ? 'not_checked' : 'none'), issues: issuesOf(x.lines, !!x.po) + x.shortages.length, overdue: isOverdue(o, x.lines), createdAt: new Date(o.created_at).toISOString() }; });
+      confirmation: o.confirmation_check?.status ?? (o.confirmation_name ? 'not_checked' : 'none'), issues: issuesOf(x.lines, !!x.po) + x.shortages.length, overdue: isOverdue(o, x.lines), createdAt: new Date(o.created_at).toISOString(), catalogueLinks: links.get(o.id) ?? [] }; });
   });
 }
 export async function getOrder(id: unknown) {
@@ -180,13 +211,14 @@ export async function getOrder(id: unknown) {
     if (!o) throw new LiewoodError('That order was not found.', 404);
     const rows = await prisma.$queryRaw<LineRow[]>`select order_id, line_no, display, style_no, style_name, colour_code, colour, size, barcode, sku, product_sku, qty, price::text, amount::text, rrp::text, delivery_window from crm.lw_order_lines where order_id = ${o.id}::uuid order by line_no`;
     const x = (await tallies([o])).get(o.id)!;
+    const catalogueLinksOf = (await catalogueLinks([o.id])).get(o.id) ?? [];
     const byLine = new Map(x.lines.map((l: TallyLine) => [l.lineNo, l]));
     const lines = rows.map(r => { const t = byLine.get(r.line_no) as TallyLine | undefined; return { lineNo: r.line_no, display: r.display, styleNo: r.style_no, styleName: r.style_name, colour: r.colour, colourCode: r.colour_code, size: r.size, barcode: r.barcode, sku: r.sku, inDear: !!r.product_sku, qty: r.qty,
       price: r.price === null ? null : Number(r.price), amount: r.amount === null ? null : Number(r.amount), rrp: r.rrp === null ? null : Number(r.rrp), deliveryWindow: r.delivery_window, onPo: t?.onPo ?? 0, invoiced: t?.invoiced ?? 0, received: t?.received ?? 0, stage: r.display ? null : (t?.stage ?? 'not_on_po') }; });
     const skus = new Set(rows.map(r => r.sku));
     const invoices = (x.po?.invoices ?? []).map((d: PoDoc) => { const rec = (x.po?.receipts ?? []).filter((r: PoDoc) => r.key === d.key); const mine = d.lines.filter(l => skus.has(l.sku));
       return { number: d.number, date: d.date, units: mine.reduce((t, l) => t + l.qty, 0), allUnits: d.lines.reduce((t, l) => t + l.qty, 0), received: rec.length ? rec.flatMap((r: PoDoc) => r.lines).reduce((t: number, l: { qty: number }) => t + l.qty, 0) : null, receivedOn: rec[0]?.date ?? null }; });
-    return { id: o.id, soNumber: o.so_number, name: o.name, season: o.season, customerOrderNo: o.customer_order_no, currency: o.currency, deliveryWindow: o.delivery_window, eta: o.eta, etaEnd: etaEnd(o.eta), poNumber: o.po_number, notes: o.notes, units: o.total_units, amount: Number(o.total_amount),
+    return { id: o.id, soNumber: o.so_number, name: o.name, season: o.season, customerOrderNo: o.customer_order_no, currency: o.currency, deliveryWindow: o.delivery_window, eta: o.eta, etaEnd: etaEnd(o.eta), poNumber: o.po_number, notes: o.notes, catalogueLinks: catalogueLinksOf, units: o.total_units, amount: Number(o.total_amount),
       sourceFile: o.source_file, confirmationName: o.confirmation_name, confirmation: o.confirmation_check, closed: o.closed, stage: orderStage(!!o.po_number && !!x.po, x.lines), overdue: isOverdue(o, x.lines), po: x.state, sharedWith: x.shared, invoices,
       shortages: x.shortages.filter((s: { sku: string }) => skus.has(s.sku)), extraOnPo: x.extraOnPo, lines, updatedAt: new Date(o.updated_at).toISOString() };
   });
