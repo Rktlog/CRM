@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { attachConfirmation, deleteOrder, getConfirmation, getOrder, LiewoodError, listOrders, MAX_PDF, MAX_SHEET, syncLiewoodPos, updateOrder, uploadSalesOrder } from '../lib/liewood';
-import { importRangeList, importSeasonFile, listRange, MAX_RANGE_FILE, updateRangeItem } from '../lib/liewoodRange';
+import { importRangeList, importSeasonFile, listRange, MAX_RANGE_FILE, updateRangeItem, updateSettings } from '../lib/liewoodRange';
 
 // Liewood orders (Products, Liewood). Everyone signed in can look; managers add, change and delete.
 //   GET    /liewood/orders                       every order with its stage
@@ -12,9 +12,11 @@ import { importRangeList, importSeasonFile, listRange, MAX_RANGE_FILE, updateRan
 //   GET    /liewood/orders/:id/confirmation      the PDF back
 //   POST   /liewood/check                        read the linked POs from DEAR now (at most once a minute)
 //   GET    /liewood/range                        every SKU in the Liewood range, with DEAR's RRP and stock and the quantities on the uploaded orders (EUR prices for managers only)
-//   POST   /liewood/range/import                 the Product Range List tab (Excel or CSV) as the body: starts or refreshes the range
-//   POST   /liewood/range/season-file            Liewood's Product Data file or the Customer Forecast Form as the body
-//   PATCH  /liewood/range                        { sku, dropAus, ranged, status, proposedRrp, notes }
+//   POST   /liewood/range/import?only=status     the Product Range List tab (Excel or CSV) as the body: starts or refreshes the range.
+//                                                With only=status (Excel only), takes just the statuses (the colour key) and typed-over distributor prices
+//   POST   /liewood/range/season-file            Liewood's Product Data file or the Forecast Pricing File as the body
+//   PATCH  /liewood/range                        { sku, dropAus, ranged, status, proposedRrp, distributorEur, notes }
+//   PATCH  /liewood/range/settings               { eurAud, freight, wsRrp }: the three numbers the AUD prices and the margin use
 export const liewoodRouter = Router();
 
 const fail = (res: any, e: unknown, what: string) => {
@@ -63,7 +65,7 @@ liewoodRouter.get('/range', async (req, res) => { try { res.json(await listRange
 liewoodRouter.post('/range/import', async (req, res) => {
   try {
     if (!managersOnly(req, res)) return;
-    res.json(await importRangeList(req.rep!.id, await readBody(req as unknown as AsyncIterable<Uint8Array>, MAX_RANGE_FILE + 1)));
+    res.json(await importRangeList(req.rep!.id, await readBody(req as unknown as AsyncIterable<Uint8Array>, MAX_RANGE_FILE + 1), req.query.only === 'status'));
   } catch (e) { fail(res, e, 'range import'); }
 });
 liewoodRouter.post('/range/season-file', async (req, res) => {
@@ -71,6 +73,9 @@ liewoodRouter.post('/range/season-file', async (req, res) => {
     if (!managersOnly(req, res)) return;
     res.json(await importSeasonFile(await readBody(req as unknown as AsyncIterable<Uint8Array>, MAX_RANGE_FILE + 1), decode(req.headers['x-file-name'])));
   } catch (e) { fail(res, e, 'season file'); }
+});
+liewoodRouter.patch('/range/settings', async (req, res) => {
+  try { if (!managersOnly(req, res)) return; res.json({ settings: await updateSettings(req.rep!.id, req.body ?? {}) }); } catch (e) { fail(res, e, 'range settings'); }
 });
 liewoodRouter.patch('/range', async (req, res) => {
   try { if (!managersOnly(req, res)) return; await updateRangeItem(req.rep!.id, req.body ?? {}); res.json({ ok: true }); } catch (e) { fail(res, e, 'range update'); }

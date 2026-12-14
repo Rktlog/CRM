@@ -976,3 +976,48 @@ a.pd-list-card:hover { border-color: var(--teal); }
 .eb-hit-text small { font-size: 11.5px; color: var(--muted); }
 .eb-hit-add { font-size: 12.5px; color: var(--teal); font-weight: 600; }
 .eb-upload { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* Liewood: the Orders / Range and pricing tabs */
+.lw-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: 0 0 14px; }
+.lw-tabs a { padding: 8px 14px; font-size: 14px; color: var(--ink-soft); text-decoration: none; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; margin-bottom: -1px; }
+.lw-tabs a:hover { color: var(--ink); }
+.lw-tabs a.on { color: var(--ink); font-weight: 600; background: var(--panel); border-color: var(--line); }
+
+/* Liewood range: a spreadsheet laid out like the Master File's Product Range List */
+.lwr-sets { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font-size: 13px; color: var(--ink-soft); }
+.lwr-set { display: flex; gap: 6px; align-items: center; }
+.lwr-set input { padding: 3px 6px; border: 1px solid var(--line); border-radius: 3px; font: inherit; font-size: 13px; text-align: right; }
+.lwr-field { padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; font: inherit; font-size: 13.5px; background: var(--panel); }
+.lwr-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.lwr-chip { display: inline-flex; gap: 6px; align-items: center; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); font: inherit; font-size: 13px; color: var(--ink); cursor: pointer; }
+.lwr-chip.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.lwr-chip .sw { width: 11px; height: 11px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, .2); }
+.lwr-chip .n { color: var(--muted); font-size: 12px; }
+.lwr-wrap { overflow: auto; max-height: 75vh; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); }
+.lwr { border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
+.lwr th, .lwr td { padding: 4px 7px; border-bottom: 1px solid var(--line); border-right: 1px solid #E9ECE6; white-space: nowrap; vertical-align: middle; background: inherit; }
+.lwr tbody tr { background: var(--panel); }
+.lwr thead th { position: sticky; z-index: 3; text-align: left; font-weight: 600; color: var(--ink); }
+.lwr thead tr.band th { top: 0; height: 26px; font-size: 11.5px; text-transform: none; }
+.lwr thead tr.cols th { top: 26px; font-size: 11.5px; line-height: 1.25; vertical-align: bottom; }
+.lwr .sub { font-weight: 400; color: var(--ink-soft); }
+.lwr th.so a { font-weight: 600; }
+.lwr th.so .nm { display: block; white-space: normal; width: 96px; font-size: 10.5px; line-height: 1.2; }
+.lwr .g-product { background: #E8E1F3; } .lwr .g-delivery { background: #F4E6CE; } .lwr .g-range { background: #DDEBE4; }
+.lwr .g-so { background: #E1E8F2; } .lwr .g-price { background: #F5DFD8; }
+.lwr .s1 { position: sticky; left: 0; z-index: 2; min-width: 232px; max-width: 232px; }
+.lwr .s2 { position: sticky; left: 232px; z-index: 2; min-width: 200px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; box-shadow: 2px 0 0 var(--line); }
+.lwr thead .s1, .lwr thead .s2 { z-index: 4; }
+.lwr .num { text-align: right; font-variant-numeric: tabular-nums; }
+.lwr td.zero { color: var(--muted); }
+.lwr td.tot { font-weight: 600; }
+.lwr td.neg { color: var(--rust); font-weight: 600; }
+.lwr .sku { display: flex; gap: 8px; align-items: center; }
+.lwr .sku code { font-size: 11.5px; }
+.lwr .sku small { display: block; color: var(--muted); font-size: 10.5px; }
+.lwr-in { border: 1px solid transparent; background: transparent; padding: 2px 4px; font: inherit; font-size: 12.5px; border-radius: 3px; color: var(--ink); }
+.lwr-in:hover:not(:disabled) { border-color: var(--line); background: rgba(255, 255, 255, .6); }
+.lwr-in:focus { border-color: var(--teal); background: #fff; outline: none; }
+.lwr-in::placeholder { color: var(--muted); opacity: 1; }
+.lwr-in.typed { font-weight: 700; }
+.lwr-in:disabled { color: var(--muted); }

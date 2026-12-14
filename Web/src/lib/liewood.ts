@@ -21,10 +21,28 @@ export type Uploaded = { id: string; soNumber: string; replaced: boolean; lines:
 export type PriceCheck = 'match' | 'differs' | 'not_in_dear' | 'no_proposed';
 export type RangeItem = {
   sku: string; ean: string | null; name: string | null; colour: string | null; season: string | null; essential: string | null; subbrand: string | null; category: string | null; subCategory: string | null;
-  productType: string | null; orderIncrement: number | null; dropEur: string | null; dropAus: string | null; ranged: string | null; status: string | null; wspEur?: number | null; proposedRrp: number | null;
-  notes: string | null; source: string; inDear: boolean; dearRrp: number | null; available: number | null; onOrder: number | null; check: PriceCheck; ordered: { so: string; qty: number }[]; orderedTotal: number;
+  productType: string | null; orderIncrement: number | null; dearIncrement: number | null; imageUrl: string | null; dropEur: string | null; dropAus: string | null; ranged: string | null; status: string | null;
+  wspEur?: number | null; distributorEur?: number | null; proposedRrp: number | null;
+  notes: string | null; source: string; inDear: boolean; dearRrp: number | null; available: number | null; onOrder: number | null; check: PriceCheck; ordered: { id: string; so: string; qty: number }[]; orderedTotal: number;
 };
-export type RangeView = { items: RangeItem[]; files: { kind: 'product_data' | 'forecast'; file: string; skus: number; at: string }[]; catalogueSkus: number; orderSkusNotInRange: number };
+export type RangeOrder = { id: string; so: string; name: string | null };
+export type RangeSettings = { eurAud: number; freight: number; wsRrp: number };
+export type RangeView = {
+  items: RangeItem[]; orders: RangeOrder[]; files: { kind: 'product_data' | 'forecast'; file: string; skus: number; at: string }[]; catalogueSkus: number; orderSkusNotInRange: number;
+  statuses: string[]; settings?: RangeSettings; pricingReady?: boolean;
+};
+/** The Master File's pricing sums, with its three settings. Distributor EUR is W/S EUR x 0.75 unless a manager typed another price in. */
+export function rangePrices(i: RangeItem, s: RangeSettings) {
+  if (i.wspEur == null && i.distributorEur == null) return null;
+  const distributor = i.distributorEur ?? (i.wspEur as number) * 0.75;
+  const purchase = distributor * s.eurAud, landed = purchase * (1 + s.freight), estimatedRrp = landed * 4;
+  const wholesale = i.proposedRrp == null ? null : (i.proposedRrp / 1.1) * s.wsRrp;
+  return { distributor, typed: i.distributorEur != null, purchase, landed, estimatedRrp, wholesale, margin: wholesale ? (wholesale - landed) / wholesale : null };
+}
+/** The colour of each status, like the Master File's colour key. */
+export const STATUS_TONE: Record<string, string> = {
+  'Range only once': '#E4D6FA', 'To change to range only once': '#EFE9F6', 'Ranging cancelled': '#FFE2BD', 'Deleted from DEAR': '#D3D6DA', 'Deleted from DEAR: safety': '#F6CBC4', 'To remove from DEAR/B2B': '#EDCBA8',
+};
 export type RangeImport = { rows: number; added: number; updated: number; noSku: number; duplicates: string[]; problems: string[] };
 export type SeasonImport = { kind: 'product_data' | 'forecast'; file: string; tabs: string[]; skus: number; onOrders: number; fed: { added: number; updated: number }; problems: string[] };
 export const PRICE_CHECK: Record<PriceCheck, { label: string; tone: string }> = {
