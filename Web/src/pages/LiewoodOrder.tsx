@@ -74,7 +74,7 @@ export default function LiewoodOrder() {
             <label style={label}>Notes<textarea style={{ ...field, minHeight: 60 }} value={form.notes} disabled={!isManager} onChange={e => setForm({ ...form, notes: e.target.value })} /></label>
             {isManager && <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
               <button type="button" className="btn" disabled={busy} onClick={() => save()}>{busy ? 'Saving…' : 'Save'}</button>
-              <button type="button" className="link-btn" disabled={busy} onClick={() => save({ closed: !o.closed })}>{o.closed ? 'Open it again' : 'Mark finished (no more checks)'}</button>
+              {o.closed && <button type="button" className="link-btn" disabled={busy} onClick={() => save({ closed: false })}>Open it again</button>}
               <button type="button" className="link-btn" style={{ color: 'var(--rust)' }} onClick={remove}>Delete</button>
             </div>}
             {msg && <div className={msg.ok ? 'save-msg ok' : 'save-msg err'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</div>}
