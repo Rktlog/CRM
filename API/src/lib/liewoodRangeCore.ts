@@ -1,11 +1,11 @@
 // The Liewood range: the plain rules, with no database (tested in scripts/test-liewood-range.ts).
 // - Reading the Product Range List tab of the Liewood Master File (one import, to start the range in Radar).
-// - Reading each season's two files: Liewood's Product Data file, and the Customer Forecast Form.
+// - Reading each season's two files: Liewood's Product Data file, and the Forecast Pricing File.
 // - The rules for filling a SKU in from those files when a sales order brings it in:
 //     EUR price      WSP EUR (STOCK), or (PRE) only when there is no STOCK price
-//     increment      from the Customer Forecast Form
+//     increment      from the Forecast Pricing File
 //     drop delivery  Master column M comes from the Product Data file; column O (to Australia) is typed in by hand and never filled
-//     category       from the Customer Forecast Form
+//     category       from the Forecast Pricing File
 import { LiewoodError, num } from './liewoodCore';
 
 const text = (v: unknown): string => (v == null ? '' : v instanceof Date ? v.toISOString().slice(0, 10) : String(v).replace(/\s+/g, ' ').trim());
@@ -46,6 +46,7 @@ export type RangeRow = {
   sku: string; ean: string | null; name: string | null; colour: string | null; season: string | null; essential: string | null; subbrand: string | null;
   category: string | null; subCategory: string | null; productType: string | null; orderIncrement: number | null; dropEur: string | null; dropAus: string | null;
   ranged: string | null; status: string | null; wspEur: number | null; proposedRrp: number | null;
+  distributorEur: number | null;   // only when the file's distributor price is not W/S EUR x 0.75, that is, someone typed over it
 };
 export type RangeList = { rows: RangeRow[]; noSku: number; duplicates: string[]; problems: string[] };
 const RANGE_COLS = {
@@ -55,19 +56,44 @@ const RANGE_COLS = {
   dropEur: starts('drop delivery to eur (from product data file)'),        // column M
   dropAus: starts('drop delivery to aus'),                                // column O
   ranged: is('confirmed to range'), status: is('status'), wspEur: is('w/sprice euro', 'w/s price euro', 'w/s price eur'), proposedRrp: is('proposed rrp'),
+  distributorEur: is('distributor price euro', 'distributor price eur'),
 };
+
+// ---------- the status of a SKU: the Master File's colour key, one name each ----------
+/** The statuses a manager can pick. No status means the SKU is in the range as usual. */
+export const RANGE_STATUSES = ['Range only once', 'To change to range only once', 'Ranging cancelled', 'Deleted from DEAR', 'Deleted from DEAR: safety', 'To remove from DEAR/B2B'] as const;
+/** The colour key's fills (rows 6 to 13 of the tab), as red, green, blue from 0 to 255. Pink and turquoise mark prices, not a status, so they are not here. */
+const STATUS_COLOURS: [string, number, number, number][] = [
+  ['Ranging cancelled', 255, 153, 0], ['Deleted from DEAR', 102, 102, 102], ['Deleted from DEAR: safety', 255, 0, 0], ['Range only once', 153, 0, 255],
+  ['To change to range only once', 217, 210, 233], ['To remove from DEAR/B2B', 180, 95, 6],
+];
+/** The status a cell's fill colour stands for ("FF9900" or "FFFF9900"), or null for white, no fill or a colour not in the key. */
+export function statusFromColour(hex: string | null | undefined): string | null {
+  const m = /^(?:[0-9a-f]{2})?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec((hex ?? '').trim());
+  if (!m) return null;
+  const [r, g, b] = [m[1]!, m[2]!, m[3]!].map(x => parseInt(x, 16)) as [number, number, number];
+  for (const [name, R, G, B] of STATUS_COLOURS) if (Math.abs(r - R) <= 6 && Math.abs(g - G) <= 6 && Math.abs(b - B) <= 6) return name;
+  return null;
+}
+/** The distributor price is W/S EUR x 0.75 unless someone typed another one in: keep it only then. */
+export function distributorOverride(wspEur: number | null, distributorEur: number | null): number | null {
+  if (distributorEur === null) return null;
+  if (wspEur !== null && Math.abs(distributorEur - wspEur * 0.75) <= 0.006) return null;
+  return distributorEur;
+}
 /**
  * The Product Range List tab: the heading row has "SKU" and "Confirmed to range" (row 14 today, with the notes and colour key above it).
  * Only the range's own columns are read. The sales order columns are not: Radar has those from the uploaded sales orders.
  * A row with no SKU (shop displays, marketing pieces) is left out and counted.
  */
-export function parseRangeList(rows: Rows): RangeList {
+export function parseRangeList(rows: Rows, fillAt?: (row: number, col: number) => string | null): RangeList {
   const h = headings(rows, ['sku', 'confirmed to range'], RANGE_COLS);
   if (!h) throw new LiewoodError('This does not look like the Product Range List: there is no heading row with "SKU" and "Confirmed to range". Download that tab of the Liewood Master File (File, Download, CSV) and add it here.');
   const get = (r: unknown[], k: keyof typeof RANGE_COLS) => (h.idx[k] === undefined ? undefined : r[h.idx[k]!]);
   const out = new Map<string, RangeRow>(), duplicates: string[] = [], problems: string[] = [];
   let noSku = 0;
   rows.slice(h.at + 1).forEach((r, i) => {
+    const rowAt = h.at + 1 + i;
     if (!Array.isArray(r) || r.every(c => text(c) === '')) return;
     const sku = skuOf(get(r, 'sku'));
     if (!sku) { if (clean(get(r, 'name')) || clean(get(r, 'sku'))) noSku++; return; }
@@ -77,8 +103,10 @@ export function parseRangeList(rows: Rows): RangeList {
     out.set(sku, {
       sku, ean: eanOf(get(r, 'ean')), name: clean(get(r, 'name')), colour: clean(get(r, 'colour')), season: clean(get(r, 'season')), essential: clean(get(r, 'essential')),
       subbrand: clean(get(r, 'subbrand')), category: clean(get(r, 'category')), subCategory: clean(get(r, 'subCategory')), productType: clean(get(r, 'productType')),
-      orderIncrement: inc, dropEur: clean(get(r, 'dropEur')), dropAus: clean(get(r, 'dropAus')), ranged: clean(get(r, 'ranged')), status: clean(get(r, 'status')),
+      orderIncrement: inc, dropEur: clean(get(r, 'dropEur')), dropAus: clean(get(r, 'dropAus')), ranged: clean(get(r, 'ranged')),
+      status: clean(get(r, 'status')) ?? (fillAt && h.idx.sku !== undefined ? statusFromColour(fillAt(rowAt, h.idx.sku)) : null),   // a Status column if there is one, else the SKU cell's colour
       wspEur: price(get(r, 'wspEur')), proposedRrp: price(get(r, 'proposedRrp')),
+      distributorEur: distributorOverride(price(get(r, 'wspEur')), price(get(r, 'distributorEur'))),
     });
   });
   if (!out.size) throw new LiewoodError('The Product Range List has no rows with a SKU under its heading row.');
@@ -108,7 +136,7 @@ const FC_COLS = {
 /**
  * One of a season's two files, told apart by their headings, every tab read:
  *   Liewood's Product Data file: a tab with "Product", "EAN" and "Sales Order Multiple" (the "Product Data" tab is used over "Colour Overview", which repeats it).
- *   The Customer Forecast Form: every tab with "SKU", "RRP inc GST" and "WS ex GST" (one per category); the Summary tab has none and is skipped.
+ *   The Forecast Pricing File: every tab with "SKU", "RRP inc GST" and "WS ex GST" (one per category); the Summary tab has none and is skipped.
  */
 export function parseSeasonFile(sheets: { name: string; rows: Rows }[]): SeasonFile {
   const fc = sheets.map(s => ({ s, h: headings(s.rows, ['sku', 'rrp inc gst', 'ws ex gst'], FC_COLS, 15) })).filter(x => x.h);
@@ -126,13 +154,13 @@ export function parseSeasonFile(sheets: { name: string; rows: Rows }[]): SeasonF
           subCategory: clean(get(r, 'subCategory')), productType: clean(get(r, 'productType')), eta: clean(get(r, 'eta')), increment: inc, rrpAud: price(get(r, 'rrp')), wsAud: price(get(r, 'ws')) });
       });
     }
-    if (!out.size) throw new LiewoodError('The Customer Forecast Form has no SKUs under its headings.');
+    if (!out.size) throw new LiewoodError('The Forecast Pricing File has no SKUs under its headings.');
     return { kind: 'forecast', rows: [...out.values()], tabs: fc.map(x => x.s.name), problems: problems.slice(0, 20) };
   }
   const pd = sheets.map(s => ({ s, h: headings(s.rows, ['product', 'ean', 'sales order multiple'], PD_COLS, 10) })).filter(x => x.h)
     .sort((a, b) => Number(/product data/i.test(b.s.name)) - Number(/product data/i.test(a.s.name)) || b.s.rows.length - a.s.rows.length);
   const pick = pd[0];
-  if (!pick) throw new LiewoodError('This is not one of the season files Radar knows: Liewood\'s Product Data file (a tab with "Product", "EAN" and "Sales Order Multiple"), or the Customer Forecast Form (tabs with "SKU", "RRP inc GST" and "WS ex GST").');
+  if (!pick) throw new LiewoodError('This is not one of the season files Radar knows: Liewood\'s Product Data file (a tab with "Product", "EAN" and "Sales Order Multiple"), or the Forecast Pricing File (tabs with "SKU", "RRP inc GST" and "WS ex GST").');
   const { s, h } = pick, get = (r: unknown[], k: keyof typeof PD_COLS) => (h!.idx[k] === undefined ? undefined : r[h!.idx[k]!]);
   const out = new Map<string, ProductDataRow>();
   for (const r of s.rows.slice(h!.at + 1)) {

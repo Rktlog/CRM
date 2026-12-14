@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Drag
 import { Link, useNavigate } from 'react-router-dom';
 import { apiGet, apiPost } from '../lib/api';
 import { useMe } from '../lib/useMe';
+import LiewoodTabs from '../components/LiewoodTabs';
 import { CHECK_LABEL, money, ORDER_STAGE, sendFile, type OrderSummary, type Uploaded } from '../lib/liewood';
 
 // Liewood (Products): every Liewood sales order, where it is (confirmed, on the DEAR PO, invoiced = coming, received), and anything missing.
@@ -54,7 +55,8 @@ export default function Liewood() {
   const shown = (orders ?? []).filter(o => showClosed || !o.closed), closedCount = (orders ?? []).filter(o => o.closed).length;
   return (
     <>
-      <h1 style={{ display: 'flex', gap: 14, alignItems: 'baseline', flexWrap: 'wrap' }}>Liewood <Link to="/liewood/range" style={{ fontSize: 15, fontWeight: 400 }}>Range and pricing →</Link></h1>
+      <LiewoodTabs />
+      <h1>Liewood orders</h1>
       <div className="acct-region" style={{ marginBottom: 14, maxWidth: 700 }}>
         Each Liewood sales order, checked against its DEAR purchase order. An invoice from Liewood on the PO means it is confirmed coming; the stock received against each invoice is checked line by line, and anything missing is flagged.
       </div>

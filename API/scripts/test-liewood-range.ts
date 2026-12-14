@@ -1,8 +1,9 @@
 // Tests the plain rules behind the Liewood range: reading the Product Range List tab, reading a season's two files (Liewood's Product Data file and the
 // Customer Forecast Form), the EUR price rule and the price check. Made-up SKUs and prices only. No database, no internet.
 // Run:  npx tsx scripts/test-liewood-range.ts
-import { essentialOf, parseRangeList, parseSeasonFile, price, priceCheck, wspEurOf } from '../src/lib/liewoodRangeCore';
-import { parseCsv, readSheets } from '../src/lib/liewoodRange';
+import ExcelJS from 'exceljs';
+import { distributorOverride, essentialOf, parseRangeList, parseSeasonFile, price, priceCheck, statusFromColour, wspEurOf } from '../src/lib/liewoodRangeCore';
+import { parseCsv, rangeFills, readSheets } from '../src/lib/liewoodRange';
 
 let pass = 0, fail = 0;
 const ok = (n: string, c: unknown, x = '') => { if (c) { pass++; console.log('PASS  ' + n); } else { fail++; console.log('FAIL  ' + n + (x ? '  ' + x : '')); } };
@@ -81,5 +82,32 @@ ok('a long row stays one row', rowsCsv[3]!.length === 86);
 const fromCsv = parseRangeList(readSheets(Buffer.from(csv, 'utf8'))[0]!.rows);
 ok('the range is read from the CSV', fromCsv.rows.length === 2 && fromCsv.rows[0]!.dropAus === 'Nov/Dec 2025 July 2026' && fromCsv.rows[0]!.orderIncrement === 4);
 
-console.log(`\npassed: ${pass}   failed: ${fail}`);
-process.exit(fail ? 1 : 0);
+console.log('--- the status colour key and the distributor price');
+ok('each colour of the key is its status', statusFromColour('FF9900') === 'Ranging cancelled' && statusFromColour('FF666666') === 'Deleted from DEAR' && statusFromColour('FF0000') === 'Deleted from DEAR: safety'
+  && statusFromColour('9900FF') === 'Range only once' && statusFromColour('D9D2E9') === 'To change to range only once' && statusFromColour('B45F06') === 'To remove from DEAR/B2B');
+ok('white, no fill, and the price colours (pink, turquoise) are no status', statusFromColour('FFFFFF') === null && statusFromColour(null) === null && statusFromColour('F4CCCC') === null && statusFromColour('00FFFF') === null && statusFromColour('nonsense') === null);
+ok('a distributor price of W/S EUR x 0.75 is not kept; a typed-over one is', distributorOverride(10, 7.5) === null && distributorOverride(5.8, 4.35) === null && distributorOverride(60, 40.91) === 40.91 && distributorOverride(12, 0) === 0 && distributorOverride(null, null) === null);
+
+// an Excel file laid out like the tab, with fills on the SKU cells the way Google Sheets exports them
+void (async () => {
+  const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Product Range List - (incl Pricing)');
+  ws.addRow(['', '', 'EUR/AUD', 1.79]); ws.addRow([]); ws.addRow(['Ranging cancelled']);
+  ws.addRow(['EAN', 'SKU from Liewood File', 'SKU', 'Name', 'Order increment', 'Confirmed to range', 'W/SPrice Euro', 'Distributor Price Euro', 'Proposed RRP']);
+  ws.addRow(['1234567890123', '', 'LW90001-1111-ONE SIZE-CU', 'Test Box S', 4, 'Y', 10, 7.5, 29.95]);
+  ws.addRow(['1234567890124', '', 'LW90002-2222-ONE SIZE-CU', 'Test Hat', 2, 'Y', 60, 40.91, 34.95]);
+  ws.addRow([]);   // a blank row in between must not shift the colours
+  ws.addRow(['1234567890125', '', 'LW90003-3333-ONE SIZE-CU', 'Test Bag', 2, 'N', 8, 6, 19.95]);
+  const fill = (row: number, argb: string) => { ws.getCell(row, 3).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb } }; };
+  fill(3, 'FFFF9900'); fill(5, 'FFFF9900'); fill(8, 'FF666666');
+  const buf = Buffer.from(await wb.xlsx.writeBuffer());
+  const fills = rangeFills(buf);
+  ok('an Excel file gives the cell colours; a CSV gives none', !!fills && rangeFills(Buffer.from('a,b\n1,2', 'utf8')) === undefined);
+  const x = parseRangeList(readSheets(buf, n => /product range list/i.test(n))[0]!.rows, fills);
+  const by = (s: string) => x.rows.find(r => r.sku === s)!;
+  ok('the status comes from the colour of the SKU cell', by('LW90001-1111-ONE SIZE-CU').status === 'Ranging cancelled' && by('LW90002-2222-ONE SIZE-CU').status === null && by('LW90003-3333-ONE SIZE-CU').status === 'Deleted from DEAR',
+    JSON.stringify(x.rows.map(r => r.status)));
+  ok('only a typed-over distributor price is kept', by('LW90001-1111-ONE SIZE-CU').distributorEur === null && by('LW90002-2222-ONE SIZE-CU').distributorEur === 40.91 && by('LW90003-3333-ONE SIZE-CU').distributorEur === null);
+
+  console.log(`\npassed: ${pass}   failed: ${fail}`);
+  process.exit(fail ? 1 : 0);
+})();

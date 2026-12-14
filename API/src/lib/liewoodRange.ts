@@ -1,6 +1,6 @@
 // The Liewood range (Products, Liewood, Range): one row per Liewood SKU, kept in crm.lw_range.
 // - Started by importing the Product Range List tab of the Liewood Master File once.
-// - Each season, Liewood's Product Data file and the Customer Forecast Form are added (crm.lw_catalogue). When a sales order is uploaded,
+// - Each season, Liewood's Product Data file and the Forecast Pricing File are added (crm.lw_catalogue). When a sales order is uploaded,
 //   its SKUs are filled into the range from them (the rules are in liewoodRangeCore.ts). Adding a season file after the order does the same.
 // - Shown with what DEAR has (RRP, stock) and how many of each SKU are on the uploaded sales orders.
 // Liewood's EUR prices are costs: only managers see them. Nothing here writes to DEAR.
@@ -8,13 +8,25 @@ import * as XLSX from 'xlsx';
 import { prisma } from './prisma';
 import { LiewoodError } from './liewoodCore';
 import { retailPrice } from './pricing';
-import { parseRangeList, parseSeasonFile, priceCheck, type PriceCheck } from './liewoodRangeCore';
+import { parseRangeList, parseSeasonFile, priceCheck, RANGE_STATUSES, type PriceCheck } from './liewoodRangeCore';
 
 export const MAX_RANGE_FILE = 25 * 1024 * 1024;
 const NOT_SET_UP = 'The Liewood range is not set up in the database yet. Ask whoever looks after Radar to run liewood-range.sql.';
 const missing = (e: any) => e?.code === '42P01' || (/lw_(range|catalogue)/.test(String(e?.message ?? e)) && /does not exist|relation/i.test(String(e?.message ?? e)));
 async function guard<T>(f: () => Promise<T>): Promise<T> { try { return await f(); } catch (e) { if (missing(e)) throw new LiewoodError(NOT_SET_UP, 503); throw e; } }
 const dec = (v: number | null) => (v === null ? null : String(v));
+const NEEDS_PRICING_SQL = 'This needs a small database change first. Ask whoever looks after Radar to run liewood-range-pricing.sql.';
+/** What is set up in the database besides the range itself: the Liewood order tables, and the pricing column and settings (liewood-range-pricing.sql). One round trip. */
+type Extras = { orders: boolean; distributor: boolean; settings: boolean };
+async function extras(): Promise<Extras> {
+  const [x] = await prisma.$queryRaw<{ o: boolean; d: boolean; s: boolean }[]>`select to_regclass('crm.lw_order_lines') is not null as o,
+    exists (select 1 from information_schema.columns where table_schema = 'crm' and table_name = 'lw_range' and column_name = 'distributor_eur') as d,
+    to_regclass('crm.lw_settings') is not null as s`;
+  return { orders: !!x?.o, distributor: !!x?.d, settings: !!x?.s };
+}
+/** The Master File's three settings (cells D1, D3, D2), used for the AUD prices and the margin. These are the defaults until a manager changes them. */
+export type RangeSettings = { eurAud: number; freight: number; wsRrp: number };
+export const DEFAULT_SETTINGS: RangeSettings = { eurAud: 1.79, freight: 0.1, wsRrp: 0.55 };
 
 // ---------- reading a file: Excel (every tab, or only the ones asked for) or a CSV of one tab ----------
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -58,13 +70,44 @@ export function readSheets(buf: Buffer, want?: (name: string) => boolean): { nam
     .map(r => (Array.isArray(r) ? r.map(c => (c instanceof Date ? dateText(c) : c)) : r)) }));
 }
 
+/** The fill colour of each cell of the Product Range List tab (for the status colour key), counted the way the rows are. Only an Excel file has colours: a CSV gives none. */
+export function rangeFills(buf: Buffer): ((row: number, col: number) => string | null) | undefined {
+  if (buf.subarray(0, 2).toString('latin1') !== 'PK') return undefined;
+  try {
+    const names = XLSX.read(buf, { type: 'buffer', bookSheets: true }).SheetNames;
+    const name = names.find(x => /product range list/i.test(x)) ?? (names.length === 1 ? names[0] : undefined);
+    if (!name) return undefined;
+    const ws = XLSX.read(buf, { type: 'buffer', cellStyles: true, sheets: [name] }).Sheets[name];
+    if (!ws?.['!ref']) return undefined;
+    const start = XLSX.utils.decode_range(ws['!ref']).s;
+    return (row, col) => {
+      const c = ws[XLSX.utils.encode_cell({ r: start.r + row, c: start.c + col })] as { s?: { patternType?: string; fgColor?: { rgb?: string } } } | undefined;
+      return c?.s?.patternType && c.s.patternType !== 'none' ? (c.s.fgColor?.rgb ?? null) : null;
+    };
+  } catch { return undefined; }
+}
+
 // ---------- the Product Range List import ----------
 export type RangeImport = { rows: number; added: number; updated: number; noSku: number; duplicates: string[]; problems: string[] };
-/** Imports the Product Range List tab. Each SKU in the file is added, or replaced with what the file has. SKUs not in the file are left as they are. */
-export async function importRangeList(repId: string, buf: Buffer): Promise<RangeImport> {
-  const sheets = readSheets(buf, n => /product range list/i.test(n));
-  const list = parseRangeList(sheets[0]!.rows), R = list.rows;
+/**
+ * Imports the Product Range List tab. Each SKU in the file is added, or replaced with what the file has. SKUs not in the file are left as they are.
+ * The status comes from the colour of the SKU cell (the Master File's colour key), so it needs the Excel file. With onlyStatus, only the status and a
+ * typed-over distributor price are taken, for SKUs already in the range: nothing else a manager typed in Radar changes.
+ */
+export async function importRangeList(repId: string, buf: Buffer, onlyStatus = false): Promise<RangeImport> {
+  const sheets = readSheets(buf, n => /product range list/i.test(n)), fills = rangeFills(buf);
+  if (onlyStatus && !fills) throw new LiewoodError('The statuses are the colours of the SKU cells, and a CSV has no colours. Download the Master File as Excel (File, Download, Microsoft Excel) and add that.');
+  const list = parseRangeList(sheets[0]!.rows, fills), R = list.rows;
   return guard(async () => {
+    const x = await extras();
+    if (onlyStatus) {
+      const changed = await prisma.$queryRaw<{ sku: string }[]>`
+        update crm.lw_range r set status = t.status, updated_at = now(), updated_by = ${repId}::uuid
+        from unnest(${R.map(y => y.sku)}::text[], ${R.map(y => y.status)}::text[]) as t(sku, status)
+        where r.sku = t.sku returning r.sku`;
+      if (x.distributor) await setDistributor(R);
+      return { rows: R.length, added: 0, updated: changed.length, noSku: list.noSku, duplicates: list.duplicates.slice(0, 20), problems: list.problems };
+    }
     const r = await prisma.$queryRaw<{ added: boolean }[]>`
       insert into crm.lw_range as r (sku, ean, name, colour, season, essential, subbrand, category, sub_category, product_type, order_increment, drop_eur, drop_aus, ranged, status, wsp_eur, proposed_rrp, source, updated_by)
       select t.*, 'master', ${repId}::uuid from unnest(${R.map(x => x.sku)}::text[], ${R.map(x => x.ean)}::text[], ${R.map(x => x.name)}::text[], ${R.map(x => x.colour)}::text[], ${R.map(x => x.season)}::text[],
@@ -77,9 +120,16 @@ export async function importRangeList(repId: string, buf: Buffer): Promise<Range
         drop_aus = excluded.drop_aus, ranged = excluded.ranged, status = excluded.status, wsp_eur = excluded.wsp_eur, proposed_rrp = excluded.proposed_rrp, source = 'master',
         updated_at = now(), updated_by = excluded.updated_by
       returning (xmax = 0) as added`;
-    const added = r.filter(x => x.added).length;
+    if (x.distributor) await setDistributor(R);
+    const added = r.filter(y => y.added).length;
     return { rows: R.length, added, updated: R.length - added, noSku: list.noSku, duplicates: list.duplicates.slice(0, 20), problems: list.problems };
   });
+}
+
+/** Puts the file's typed-over distributor prices in (and clears them where the file has the usual W/S EUR x 0.75). */
+async function setDistributor(R: { sku: string; distributorEur: number | null }[]) {
+  await prisma.$queryRaw`update crm.lw_range r set distributor_eur = t.d from unnest(${R.map(y => y.sku)}::text[], ${R.map(y => dec(y.distributorEur))}::text[]::numeric[]) as t(sku, d)
+    where r.sku = t.sku and r.distributor_eur is distinct from t.d`;
 }
 
 // ---------- a season file ----------
@@ -125,7 +175,7 @@ export async function feedAfterOrder(skus: string[]): Promise<FeedResult | null>
 export type SeasonImport = { kind: 'product_data' | 'forecast'; file: string; tabs: string[]; skus: number; onOrders: number; fed: FeedResult; problems: string[] };
 /** Keeps what one season file says about each SKU (only that file's columns change), then fills in the SKUs already on uploaded sales orders. */
 export async function importSeasonFile(buf: Buffer, fileName: string): Promise<SeasonImport> {
-  const f = parseSeasonFile(readSheets(buf)), file = fileName.slice(0, 200) || (f.kind === 'forecast' ? 'Customer Forecast Form' : 'Product Data file');
+  const f = parseSeasonFile(readSheets(buf)), file = fileName.slice(0, 200) || (f.kind === 'forecast' ? 'Forecast Pricing File' : 'Product Data file');
   return guard(async () => {
     if (f.kind === 'product_data') {
       const P = f.rows;
@@ -163,61 +213,112 @@ export async function importSeasonFile(buf: Buffer, fileName: string): Promise<S
 // ---------- reading the range back ----------
 export type RangeItem = {
   sku: string; ean: string | null; name: string | null; colour: string | null; season: string | null; essential: string | null; subbrand: string | null; category: string | null; subCategory: string | null;
-  productType: string | null; orderIncrement: number | null; dropEur: string | null; dropAus: string | null; ranged: string | null; status: string | null; wspEur?: number | null; proposedRrp: number | null;
-  notes: string | null; source: string; inDear: boolean; dearRrp: number | null; available: number | null; onOrder: number | null; check: PriceCheck; ordered: { so: string; qty: number }[]; orderedTotal: number;
+  productType: string | null; orderIncrement: number | null; dearIncrement: number | null; imageUrl: string | null; dropEur: string | null; dropAus: string | null; ranged: string | null; status: string | null;
+  wspEur?: number | null; distributorEur?: number | null; proposedRrp: number | null;
+  notes: string | null; source: string; inDear: boolean; dearRrp: number | null; available: number | null; onOrder: number | null; check: PriceCheck; ordered: { id: string; so: string; qty: number }[]; orderedTotal: number;
 };
-export type RangeView = { items: RangeItem[]; files: { kind: 'product_data' | 'forecast'; file: string; skus: number; at: string }[]; catalogueSkus: number; orderSkusNotInRange: number };
+/** One uploaded Liewood sales order, for the range's columns of units (oldest first, as the Master File adds them). */
+export type RangeOrder = { id: string; so: string; name: string | null };
+export type RangeView = {
+  items: RangeItem[]; orders: RangeOrder[]; files: { kind: 'product_data' | 'forecast'; file: string; skus: number; at: string }[]; catalogueSkus: number; orderSkusNotInRange: number;
+  statuses: readonly string[];
+  settings?: RangeSettings; pricingReady?: boolean;   // managers only. pricingReady: liewood-range-pricing.sql has been run (typed distributor prices and the settings can be saved)
+};
 type Row = { sku: string; ean: string | null; name: string | null; colour: string | null; season: string | null; essential: string | null; subbrand: string | null; category: string | null; sub_category: string | null; product_type: string | null;
-  order_increment: number | null; drop_eur: string | null; drop_aus: string | null; ranged: string | null; status: string | null; wsp_eur: string | null; proposed_rrp: string | null; notes: string | null; source: string;
-  dear_sku: string | null; prices: Record<string, number> | null; available: number | null; on_order: number | null; ordered: { so: string; qty: number }[] | null };
+  order_increment: number | null; drop_eur: string | null; drop_aus: string | null; ranged: string | null; status: string | null; wsp_eur: string | null; distributor_eur: string | null; proposed_rrp: string | null; notes: string | null; source: string;
+  dear_sku: string | null; dear_increment: number | null; image_url: string | null; prices: Record<string, number> | null; available: number | null; on_order: number | null; ordered: { id: string; so: string; qty: number }[] | null };
 const n = (v: string | null) => (v === null ? null : Number(v));
 export async function listRange(isManager: boolean): Promise<RangeView> {
   return guard(async () => {
-    const ordersTable = (await prisma.$queryRaw<{ t: string | null }[]>`select to_regclass('crm.lw_order_lines')::text as t`)[0]?.t;
-    const ordered = ordersTable
-      ? `left join (select sku, json_agg(json_build_object('so', so, 'qty', qty) order by first) as ordered from (select l.sku, o.so_number as so, sum(l.qty)::int as qty, min(o.created_at) as first
-           from crm.lw_order_lines l join crm.lw_orders o on o.id = l.order_id where not l.display group by l.sku, o.so_number) x group by sku) q on q.sku = r.sku`
+    const x = await extras();
+    const ordered = x.orders
+      ? `left join (select sku, json_agg(json_build_object('id', id, 'so', so, 'qty', qty) order by first) as ordered from (select l.sku, o.id::text as id, o.so_number as so, sum(l.qty)::int as qty, min(o.created_at) as first
+           from crm.lw_order_lines l join crm.lw_orders o on o.id = l.order_id where not l.display group by l.sku, o.id, o.so_number) q0 group by sku) q on q.sku = r.sku`
       : `left join (select null::text as sku, null::json as ordered) q on false`;
-    const [rows, files, extra] = await Promise.all([
+    const [rows, files, extra, orders, settings] = await Promise.all([
       prisma.$queryRawUnsafe<Row[]>(`select r.sku, r.ean, r.name, r.colour, r.season, r.essential, r.subbrand, r.category, r.sub_category, r.product_type, r.order_increment, r.drop_eur, r.drop_aus, r.ranged, r.status,
-          r.wsp_eur::text, r.proposed_rrp::text, r.notes, r.source, p.sku as dear_sku, p.prices, p.available, p.on_order as on_order, q.ordered
+          r.wsp_eur::text, ${x.distributor ? 'r.distributor_eur::text' : 'null::text'} as distributor_eur, r.proposed_rrp::text, r.notes, r.source,
+          p.sku as dear_sku, p.order_increment as dear_increment, p.image_url, p.prices, p.available, p.on_order as on_order, q.ordered
         from crm.lw_range r left join crm.products p on upper(btrim(p.sku)) = r.sku ${ordered} order by r.sku limit 20000`),
       prisma.$queryRaw<{ kind: 'product_data' | 'forecast'; file: string; skus: number; at: Date }[]>`
         select 'product_data' as kind, product_file as file, count(*)::int as skus, max(product_at) as at from crm.lw_catalogue where product_file is not null group by product_file
         union all select 'forecast', forecast_file, count(*)::int, max(forecast_at) from crm.lw_catalogue where forecast_file is not null group by forecast_file order by at desc limit 20`,
-      ordersTable
+      x.orders
         ? prisma.$queryRaw<{ cat: number; missing: number }[]>`select (select count(*) from crm.lw_catalogue)::int as cat, (select count(distinct l.sku) from crm.lw_order_lines l where not l.display and not exists (select 1 from crm.lw_range r where r.sku = l.sku))::int as missing`
         : prisma.$queryRaw<{ cat: number; missing: number }[]>`select (select count(*) from crm.lw_catalogue)::int as cat, 0 as missing`,
+      x.orders
+        ? prisma.$queryRaw<RangeOrder[]>`select o.id::text as id, o.so_number as so, o.name from crm.lw_orders o
+            where exists (select 1 from crm.lw_order_lines l where l.order_id = o.id and not l.display) order by o.created_at, o.so_number`
+        : Promise.resolve([] as RangeOrder[]),
+      isManager && x.settings
+        ? prisma.$queryRaw<{ eur_aud: number; freight: number; ws_rrp: number }[]>`select eur_aud::float8 as eur_aud, freight::float8 as freight, ws_rrp::float8 as ws_rrp from crm.lw_settings where id`
+        : Promise.resolve([] as { eur_aud: number; freight: number; ws_rrp: number }[]),
     ]);
     const items = rows.map(r => {
       const rrp = retailPrice(r.prices), proposed = n(r.proposed_rrp), ord = r.ordered ?? [];
       const item: RangeItem = { sku: r.sku, ean: r.ean, name: r.name, colour: r.colour, season: r.season, essential: r.essential, subbrand: r.subbrand, category: r.category, subCategory: r.sub_category,
-        productType: r.product_type, orderIncrement: r.order_increment, dropEur: r.drop_eur, dropAus: r.drop_aus, ranged: r.ranged, status: r.status, proposedRrp: proposed, notes: r.notes, source: r.source,
-        inDear: !!r.dear_sku, dearRrp: rrp, available: r.available, onOrder: r.on_order, check: priceCheck(proposed, rrp, !!r.dear_sku), ordered: ord, orderedTotal: ord.reduce((t, o) => t + o.qty, 0) };
-      if (isManager) item.wspEur = n(r.wsp_eur);
+        productType: r.product_type, orderIncrement: r.order_increment, dearIncrement: r.dear_increment, imageUrl: r.image_url, dropEur: r.drop_eur, dropAus: r.drop_aus, ranged: r.ranged, status: r.status,
+        proposedRrp: proposed, notes: r.notes, source: r.source, inDear: !!r.dear_sku, dearRrp: rrp, available: r.available, onOrder: r.on_order, check: priceCheck(proposed, rrp, !!r.dear_sku),
+        ordered: ord, orderedTotal: ord.reduce((t, o) => t + o.qty, 0) };
+      if (isManager) { item.wspEur = n(r.wsp_eur); item.distributorEur = n(r.distributor_eur); }
       return item;
     });
-    return { items, files: files.map(f => ({ ...f, at: new Date(f.at).toISOString() })), catalogueSkus: extra[0]?.cat ?? 0, orderSkusNotInRange: extra[0]?.missing ?? 0 };
+    const view: RangeView = { items, orders, files: files.map(f => ({ ...f, at: new Date(f.at).toISOString() })), catalogueSkus: extra[0]?.cat ?? 0, orderSkusNotInRange: extra[0]?.missing ?? 0, statuses: RANGE_STATUSES };
+    if (isManager) {
+      const s = settings[0];
+      view.settings = s ? { eurAud: s.eur_aud, freight: s.freight, wsRrp: s.ws_rrp } : DEFAULT_SETTINGS;
+      view.pricingReady = x.distributor && x.settings;
+    }
+    return view;
   });
 }
 
-/** What a manager types in on the range: the drop delivery to Australia (column O), ranged, status, the proposed RRP, notes. */
+/** A price typed in: 29.95, "$29.95". Blank clears it. */
+function typedPrice(v: unknown, what: string): number | null | undefined {
+  if (v === undefined) return undefined;
+  if (v === null || v === '') return null;
+  const x = typeof v === 'number' ? v : Number(String(v).replace(/[$€\s,]/g, ''));
+  if (!Number.isFinite(x) || x < 0 || x > 100000) throw new LiewoodError(`The ${what} must be a price, like 29.95.`);
+  return Math.round(x * 100) / 100;
+}
+
+/** What a manager types in on the range: the drop delivery to Australia (column O), ranged, status, the proposed RRP, a distributor price, notes. */
 export async function updateRangeItem(repId: string, b: Record<string, unknown>): Promise<void> {
   const sku = typeof b.sku === 'string' ? b.sku.trim().toUpperCase() : '';
   if (!sku) throw new LiewoodError('Say which SKU to change.');
   const t = (v: unknown, max: number, what: string) => { if (v === undefined) return undefined; if (v !== null && typeof v !== 'string') throw new LiewoodError(`The ${what} must be text.`); const s = (v ?? '').trim(); if (s.length > max) throw new LiewoodError(`Keep the ${what} to ${max} characters.`); return s || null; };
   const dropAus = t(b.dropAus, 60, 'delivery to Australia'), ranged = t(b.ranged, 40, '"confirmed to range"'), status = t(b.status, 60, 'status'), notes = t(b.notes, 1000, 'notes');
-  let rrp: number | null | undefined;
-  if (b.proposedRrp !== undefined) {
-    if (b.proposedRrp === null || b.proposedRrp === '') rrp = null;
-    else { const x = typeof b.proposedRrp === 'number' ? b.proposedRrp : Number(String(b.proposedRrp).replace(/[$\s,]/g, '')); if (!Number.isFinite(x) || x < 0 || x > 100000) throw new LiewoodError('The proposed RRP must be a price, like 29.95.'); rrp = Math.round(x * 100) / 100; }
-  }
+  if (status && !(RANGE_STATUSES as readonly string[]).includes(status)) throw new LiewoodError(`Pick a status from the list: ${RANGE_STATUSES.join(', ')}, or none for in range.`);
+  const rrp = typedPrice(b.proposedRrp, 'proposed RRP'), dist = typedPrice(b.distributorEur, 'distributor price');
   await guard(async () => {
+    if (dist !== undefined && !(await extras()).distributor) throw new LiewoodError(NEEDS_PRICING_SQL, 503);
     const r = await prisma.$queryRaw<{ sku: string }[]>`update crm.lw_range set
         drop_aus = case when ${dropAus !== undefined}::boolean then ${dropAus ?? null}::text else drop_aus end, ranged = case when ${ranged !== undefined}::boolean then ${ranged ?? null}::text else ranged end,
         status = case when ${status !== undefined}::boolean then ${status ?? null}::text else status end, notes = case when ${notes !== undefined}::boolean then ${notes ?? null}::text else notes end,
         proposed_rrp = case when ${rrp !== undefined}::boolean then ${dec(rrp ?? null)}::numeric else proposed_rrp end, updated_at = now(), updated_by = ${repId}::uuid
       where sku = ${sku} returning sku`;
     if (!r.length) throw new LiewoodError(`${sku} is not in the range.`, 404);
+    if (dist !== undefined) await prisma.$queryRaw`update crm.lw_range set distributor_eur = ${dec(dist)}::numeric where sku = ${sku}`;
+  });
+}
+
+/** The three settings behind the AUD prices and the margin: EUR/AUD, the freight factor (0.10 is 10%) and wholesale/RRP. */
+export async function updateSettings(repId: string, b: Record<string, unknown>): Promise<RangeSettings> {
+  const val = (v: unknown, problem: string, lo: number, hi: number, loOk = false) => {
+    if (v === undefined) return undefined;
+    const x = typeof v === 'number' ? v : Number(String(v ?? '').replace(/[%\s,]/g, ''));
+    if (!Number.isFinite(x) || x > hi || (loOk ? x < lo : x <= lo)) throw new LiewoodError(problem);
+    return Math.round(x * 10000) / 10000;
+  };
+  const eurAud = val(b.eurAud, 'EUR/AUD must be a rate like 1.79.', 0, 10), freight = val(b.freight, 'Freight must be between 0% and 99%.', 0, 0.99, true),
+    wsRrp = val(b.wsRrp, 'Wholesale/RRP must be a number like 0.55.', 0, 0.99);
+  return guard(async () => {
+    if (!(await extras()).settings) throw new LiewoodError(NEEDS_PRICING_SQL, 503);
+    const [s] = await prisma.$queryRaw<{ eur_aud: number; freight: number; ws_rrp: number }[]>`
+      insert into crm.lw_settings as s (id, eur_aud, freight, ws_rrp, updated_by) values (true, ${eurAud ?? DEFAULT_SETTINGS.eurAud}, ${freight ?? DEFAULT_SETTINGS.freight}, ${wsRrp ?? DEFAULT_SETTINGS.wsRrp}, ${repId}::uuid)
+      on conflict (id) do update set eur_aud = coalesce(${eurAud ?? null}::numeric, s.eur_aud), freight = coalesce(${freight ?? null}::numeric, s.freight), ws_rrp = coalesce(${wsRrp ?? null}::numeric, s.ws_rrp),
+        updated_at = now(), updated_by = excluded.updated_by
+      returning eur_aud::float8 as eur_aud, freight::float8 as freight, ws_rrp::float8 as ws_rrp`;
+    return { eurAud: s!.eur_aud, freight: s!.freight, wsRrp: s!.ws_rrp };
   });
 }

@@ -1,22 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { apiGet, apiPatch } from '../lib/api';
 import { useMe } from '../lib/useMe';
-import { PRICE_CHECK, sendFile, shortDay, type PriceCheck, type RangeImport, type RangeItem, type RangeView, type SeasonImport } from '../lib/liewood';
+import ProductPhoto from '../components/ProductPhoto';
+import LiewoodTabs from '../components/LiewoodTabs';
+import { PRICE_CHECK, rangePrices, sendFile, shortDay, STATUS_TONE, type PriceCheck, type RangeImport, type RangeItem, type RangeSettings, type RangeView, type SeasonImport } from '../lib/liewood';
 
-// The Liewood range (Products, Liewood, Range): one row per Liewood SKU, in place of the Product Range List tab of the Liewood Master File.
-// Managers import that tab once, then add each season's files (Liewood's Product Data file, the Customer Forecast Form). Every sales order
-// uploaded on the Liewood page then fills its SKUs in from those files. Managers type in the delivery to Australia, ranged and the proposed RRP here.
-const th: CSSProperties = { textAlign: 'left', fontSize: 12.5, color: 'var(--muted)', fontWeight: 500, padding: '7px 8px', borderBottom: '1px solid var(--line)', whiteSpace: 'nowrap', position: 'sticky', top: 0, background: 'var(--panel)' };
-const td: CSSProperties = { padding: '6px 8px', borderBottom: '1px solid var(--line)', fontSize: 13, verticalAlign: 'top' };
-const num: CSSProperties = { ...td, textAlign: 'right', whiteSpace: 'nowrap' };
-const field: CSSProperties = { padding: '5px 8px', border: '1px solid var(--line)', borderRadius: 3, font: 'inherit', fontSize: 13.5 };
-const aud = (n: number | null | undefined) => (n == null ? '' : `$${n.toFixed(2)}`);
-const eur = (n: number | null | undefined) => (n == null ? '' : `€${n.toFixed(2)}`);
+// The Liewood range (Products, Liewood, Range and pricing): one row per Liewood SKU, laid out like the Product Range List tab of the Liewood Master File.
+// Column groups, left to right: the product, its delivery, the range decision, the units on each uploaded sales order, and the pricing.
+// SKU and name stay put while you scroll sideways, and each group can be hidden. The status is the Master File's colour key, and filters the rows.
+// Pricing follows the Master File's sums: Distributor EUR = W/S EUR x 0.75 (unless typed over), Purchase AUD = Distributor x EUR/AUD,
+// Landed = Purchase + freight, Estimated RRP = Landed x 4, Margin = (Proposed RRP / 1.1 x wholesale/RRP - Landed) / that wholesale price.
+// EUR prices, the AUD costs and the margin are costs: managers only (the API leaves the EUR prices out for everyone else).
 const PAGE = 300;
+const IN_RANGE = '';   // no status: in the range as usual
+const DEFAULTS: RangeSettings = { eurAud: 1.79, freight: 0.1, wsRrp: 0.55 };
+const money = (n: number | null | undefined) => (n == null || !Number.isFinite(n) ? '' : n.toFixed(2));
+const pct = (n: number | null | undefined) => (n == null || !Number.isFinite(n) ? '' : `${(n * 100).toFixed(1)}%`);
 
 /** A cell a manager can type in. It saves when you leave it, if it changed. */
-function EditCell({ value, width, onSave, placeholder }: { value: string; width: number; onSave: (v: string) => Promise<void>; placeholder?: string }) {
+function EditCell({ value, onSave, placeholder, width = 90, right, title, disabled, className }: {
+  value: string; onSave: (v: string) => Promise<void>; placeholder?: string; width?: number; right?: boolean; title?: string; disabled?: boolean; className?: string;
+}) {
   const [v, setV] = useState(value), [state, setState] = useState<'idle' | 'saving' | 'error'>('idle');
   useEffect(() => { setV(value); }, [value]);
   const save = async () => {
@@ -24,8 +29,9 @@ function EditCell({ value, width, onSave, placeholder }: { value: string; width:
     setState('saving');
     try { await onSave(v.trim()); setState('idle'); } catch (e) { setState('error'); window.alert((e as Error).message); setV(value); }
   };
-  return <input value={v} placeholder={placeholder} onChange={e => setV(e.target.value)} onBlur={save} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setV(value); }}
-    style={{ ...field, width, padding: '3px 6px', fontSize: 13, opacity: state === 'saving' ? 0.5 : 1, borderColor: state === 'error' ? 'var(--rust)' : 'var(--line)' }} />;
+  return <input className={`lwr-in${className ? ' ' + className : ''}`} value={v} placeholder={placeholder} title={title} disabled={disabled} aria-label={title ?? placeholder}
+    onChange={e => setV(e.target.value)} onBlur={save} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setV(value); }}
+    style={{ width, textAlign: right ? 'right' : 'left', opacity: state === 'saving' ? 0.5 : 1, borderColor: state === 'error' ? 'var(--rust)' : undefined }} />;
 }
 
 /** A box to drop one file in (or choose it). */
@@ -34,8 +40,8 @@ function Drop({ title, hint, busy, onFile, accept }: { title: string; hint: stri
   const drop = (e: DragEvent) => { e.preventDefault(); setOver(false); const f = e.dataTransfer.files?.[0]; if (f) onFile(f); };
   return (
     <div onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={drop}
-      style={{ flex: '1 1 300px', border: `2px dashed ${over ? 'var(--teal)' : 'var(--line)'}`, borderRadius: 6, padding: '16px 14px', background: over ? 'var(--teal-bg)' : 'var(--panel)', textAlign: 'center' }}>
-      <div style={{ fontWeight: 600, marginBottom: 4 }}>{title}</div>
+      style={{ flex: '1 1 260px', border: `2px dashed ${over ? 'var(--teal)' : 'var(--line)'}`, borderRadius: 6, padding: '12px 14px', background: over ? 'var(--teal-bg)' : 'var(--panel)' }}>
+      <div style={{ fontWeight: 600, marginBottom: 2 }}>{title}</div>
       <div className="acct-region" style={{ fontSize: 13, marginBottom: 8 }}>{hint}</div>
       <button type="button" className="btn secondary" disabled={busy} onClick={() => input.current?.click()}>{busy ? 'Reading…' : 'Choose the file'}</button>
       <input ref={input} type="file" accept={accept} hidden onChange={e => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ''; }} />
@@ -43,152 +49,270 @@ function Drop({ title, hint, busy, onFile, accept }: { title: string; hint: stri
   );
 }
 
+/** One of the three settings at the top. It saves when you leave it. */
+function Setting({ label, value, shown, onSave, width = 52 }: { label: string; value: number; shown: (n: number) => string; onSave: (n: number) => Promise<void>; width?: number }) {
+  const [v, setV] = useState(shown(value));
+  useEffect(() => { setV(shown(value)); }, [value, shown]);
+  const save = async () => {
+    const n = Number(v.replace(/[%\s,]/g, ''));
+    if (v.trim() === shown(value) || !Number.isFinite(n)) { setV(shown(value)); return; }
+    try { await onSave(n); } catch (e) { window.alert((e as Error).message); setV(shown(value)); }
+  };
+  return (
+    <label className="lwr-set">{label}
+      <input value={v} onChange={e => setV(e.target.value)} onBlur={save} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} style={{ width }} inputMode="decimal" />
+    </label>
+  );
+}
+const plain = (n: number) => String(n);
+const percent = (n: number) => `${Math.round(n * 1000) / 10}%`;
+
+type Group = 'product' | 'so' | 'price';
+
 export default function LiewoodRange() {
   const me = useMe(), isManager = me?.role === 'manager';
   const [data, setData] = useState<RangeView | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [q, setQ] = useState(''), [ranged, setRanged] = useState('all'), [check, setCheck] = useState<'all' | PriceCheck>('all'), [season, setSeason] = useState('all'), [onOrders, setOnOrders] = useState(false);
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [q, setQ] = useState(''), [status, setStatus] = useState<string | null>(null), [check, setCheck] = useState<'all' | PriceCheck>('all');
+  const [season, setSeason] = useState('all'), [cat, setCat] = useState('all'), [onOrders, setOnOrders] = useState(false);
+  const [show, setShow] = useState<Record<Group, boolean>>({ product: true, so: true, price: true });
   const [limit, setLimit] = useState(PAGE);
 
   const load = useCallback(() => { apiGet('/liewood/range', { fresh: true }).then((d: RangeView) => { setData(d); setErr(null); }).catch((e: Error) => setErr(e.message)); }, []);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { setLimit(PAGE); }, [q, ranged, check, season, onOrders]);
+  useEffect(() => { setLimit(PAGE); }, [q, status, check, season, cat, onOrders]);
 
-  async function importList(f: File) {
-    if (busy) return;
-    if (!/\.(xlsx|csv)$/i.test(f.name)) { setMsg({ ok: false, text: 'Add the Product Range List tab as a CSV (File, Download, CSV in Google Sheets) or an Excel file.' }); return; }
-    if (data?.items.length && !window.confirm('Import the Product Range List? Every SKU in the file is added, or replaced with what the file says (including the delivery to Australia and ranged). SKUs not in the file stay as they are.')) return;
-    setBusy(true); setMsg(null);
-    try {
-      const r = await sendFile<RangeImport>('/liewood/range/import', f);
-      const notes = [r.noSku ? `${r.noSku} rows without a SKU (displays, marketing pieces) were left out` : '', r.duplicates.length ? `${r.duplicates.length} SKUs are in the file twice; the lower row was used (${r.duplicates.slice(0, 5).join(', ')})` : '', ...r.problems.slice(0, 3)].filter(Boolean);
-      setMsg({ ok: true, text: `Imported ${r.rows.toLocaleString('en-AU')} SKUs: ${r.added} new, ${r.updated} updated.${notes.length ? ' ' + notes.join('. ') + '.' : ''}` });
-      load();
-    } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
+  const settings = data?.settings ?? DEFAULTS;
+  async function saveSetting(patch: Partial<RangeSettings>) {
+    setData(d => (d ? { ...d, settings: { ...(d.settings ?? DEFAULTS), ...patch } } : d));   // the sums change straight away
+    if (!data?.pricingReady) { setMsg({ ok: false, text: 'The prices use your number now, but it is not saved: the settings need a small database change first (liewood-range-pricing.sql).' }); return; }
+    const r: { settings: RangeSettings } = await apiPatch('/liewood/range/settings', patch);
+    setData(d => (d ? { ...d, settings: r.settings } : d));
   }
   async function addSeasonFile(f: File) {
     if (busy) return;
-    if (!/\.xlsx$/i.test(f.name)) { setMsg({ ok: false, text: 'Add the season file as Excel (.xlsx): Liewood\'s Product Data file, or the Customer Forecast Form.' }); return; }
+    if (!/\.xlsx$/i.test(f.name)) { setMsg({ ok: false, text: 'Add the season file as Excel (.xlsx): Liewood\'s Product Data file, or the Forecast Pricing File.' }); return; }
     setBusy(true); setMsg(null);
     try {
       const r = await sendFile<SeasonImport>('/liewood/range/season-file', f);
-      const what = r.kind === 'forecast' ? 'Customer Forecast Form' : 'Liewood Product Data file';
+      const what = r.kind === 'forecast' ? 'Forecast Pricing File' : 'Liewood Product Data file';
       setMsg({ ok: true, text: `${what} added: ${r.skus.toLocaleString('en-AU')} SKUs (from ${r.tabs.join(', ')}). ${r.onOrders ? `${r.onOrders} of them are on uploaded sales orders: ${r.fed.added} added to the range, ${r.fed.updated} brought up to date.` : 'None of them is on an uploaded sales order yet: they go into the range when their sales order is uploaded.'}${r.problems.length ? ' ' + r.problems.slice(0, 3).join(' ') : ''}` });
       load();
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
   }
-  const save = (sku: string, patch: Record<string, unknown>) => async () => { await apiPatch('/liewood/range', { sku, ...patch }); };
+  async function importStatuses(f: File) {
+    if (busy) return;
+    if (!/\.xlsx$/i.test(f.name)) { setMsg({ ok: false, text: 'Add the Master File as Excel (.xlsx). The statuses are the colours of the SKU cells, and a CSV has no colours.' }); return; }
+    setBusy(true); setMsg(null);
+    try {
+      const r = await sendFile<RangeImport>('/liewood/range/import?only=status', f);
+      setMsg({ ok: true, text: `Statuses and typed-over distributor prices brought in for ${r.updated.toLocaleString('en-AU')} SKUs. Nothing else changed.` });
+      load();
+    } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
+  }
   const setItem = (sku: string, patch: Partial<RangeItem>) => setData(d => (d ? { ...d, items: d.items.map(i => (i.sku === sku ? { ...i, ...patch } : i)) } : d));
+  const save = async (sku: string, patch: Record<string, unknown>, local: Partial<RangeItem>) => { await apiPatch('/liewood/range', { sku, ...patch }); setItem(sku, local); };
+  const toPrice = (v: string) => (v ? Math.round(Number(v.replace(/[$€,\s]/g, '')) * 100) / 100 : null);
 
-  const items = data?.items ?? [];
+  const items = useMemo(() => data?.items ?? [], [data]);
+  const orders = data?.orders ?? [];
   const seasons = useMemo(() => [...new Set(items.map(i => i.season ?? ''))].filter(Boolean).sort(), [items]);
+  const cats = useMemo(() => [...new Set(items.map(i => i.category ?? ''))].filter(Boolean).sort(), [items]);
+  const statusCount = useMemo(() => { const c: Record<string, number> = {}; for (const i of items) c[i.status ?? IN_RANGE] = (c[i.status ?? IN_RANGE] ?? 0) + 1; return c; }, [items]);
+  const checkCount = useMemo(() => { const c: Record<string, number> = {}; for (const i of items) c[i.check] = (c[i.check] ?? 0) + 1; return c; }, [items]);
+  const statuses = useMemo(() => {   // the colour key, plus anything older that is in the data
+    const known = data?.statuses ?? [];
+    return [...known, ...Object.keys(statusCount).filter(s => s !== IN_RANGE && !known.includes(s))];
+  }, [data, statusCount]);
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return items.filter(i => {
-      if (ranged !== 'all' && (ranged === 'blank' ? !!i.ranged : (i.ranged ?? '').toUpperCase() !== ranged)) return false;
+      if (status !== null && (i.status ?? IN_RANGE) !== status) return false;
       if (check !== 'all' && i.check !== check) return false;
       if (season !== 'all' && i.season !== season) return false;
+      if (cat !== 'all' && i.category !== cat) return false;
       if (onOrders && !i.orderedTotal) return false;
       if (words.length) { const hay = [i.sku, i.ean, i.name, i.colour, i.category, i.productType].join(' ').toLowerCase(); if (!words.every(w => hay.includes(w))) return false; }
       return true;
     });
-  }, [items, q, ranged, check, season, onOrders]);
-  const rangedValues = useMemo(() => [...new Set(items.map(i => (i.ranged ?? '').toUpperCase()).filter(Boolean))].sort(), [items]);
-  const counts = useMemo(() => { const c: Record<string, number> = {}; for (const i of items) c[i.check] = (c[i.check] ?? 0) + 1; return c; }, [items]);
+  }, [items, q, status, check, season, cat, onOrders]);
+  const inRange = statusCount[IN_RANGE] ?? 0;
+  const hasStatuses = items.some(i => i.status);
+
+  // the column groups, so the band above lines up with the columns under it
+  const groups: { key: string; label: ReactNode; cls: string; cols: number; on: boolean }[] = [
+    { key: 'product', label: '', cls: 'g-product', cols: 7, on: show.product },
+    { key: 'delivery', label: 'Delivery', cls: 'g-delivery', cols: 2, on: true },
+    { key: 'range', label: 'Range', cls: 'g-range', cols: 2, on: true },
+    { key: 'so', label: 'Units on each sales order (click one to open it)', cls: 'g-so', cols: orders.length + 1, on: show.so },
+    { key: 'price', label: isManager ? 'Pricing (managers only)' : 'Prices', cls: 'g-price', cols: isManager ? 9 : 3, on: show.price },
+  ];
+  const chip = (key: string | null, label: string, count: number, tone?: string) => (
+    <button key={key ?? 'all'} type="button" className={`lwr-chip${status === key ? ' on' : ''}`} onClick={() => setStatus(key)} aria-pressed={status === key}>
+      {tone !== undefined && <span className="sw" style={{ background: tone }} />}{label} <span className="n">{count.toLocaleString('en-AU')}</span>
+    </button>
+  );
+  const toggle = (g: Group, label: string) => (
+    <button type="button" className={`btn ${show[g] ? '' : 'secondary'}`} style={{ padding: '5px 10px', fontSize: 13 }} aria-pressed={show[g]} onClick={() => setShow(s => ({ ...s, [g]: !s[g] }))}>{label}</button>
+  );
 
   return (
     <>
-      <p style={{ margin: '0 0 6px' }}><Link to="/liewood">← Liewood orders</Link></p>
-      <h1>Liewood range</h1>
-      <div className="acct-region" style={{ marginBottom: 14, maxWidth: 820 }}>
-        Every Liewood SKU in the range, in place of the Product Range List in the Liewood Master File. When a sales order is uploaded on the Liewood page, its SKUs are filled in here from the season files below:
-        the EUR price (STOCK, or PRE when there is no STOCK price) and the drop delivery from Liewood's Product Data file; the order increment and category from the Customer Forecast Form.
-        The delivery to Australia, ranged and the proposed RRP are typed in here and never changed by a file.
+      <LiewoodTabs />
+      <div style={{ display: 'flex', gap: 14, alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: 10 }}>
+        <div style={{ flex: 1, minWidth: 220 }}>
+          <h1 style={{ marginBottom: 2 }}>Liewood range</h1>
+          {data && <div className="acct-region" style={{ fontSize: 13.5 }}>{items.length.toLocaleString('en-AU')} SKUs · {inRange.toLocaleString('en-AU')} in range · {orders.length} sales order{orders.length === 1 ? '' : 's'}</div>}
+        </div>
+        {isManager && data && (
+          <div className="lwr-sets" title="The Master File's settings: the AUD prices and the margin use them">
+            <Setting label="EUR/AUD" value={settings.eurAud} shown={plain} onSave={n => saveSetting({ eurAud: n })} />
+            <Setting label="Freight" value={settings.freight} shown={percent} onSave={n => saveSetting({ freight: n / 100 })} />
+            <Setting label="Wholesale/RRP" value={settings.wsRrp} shown={plain} onSave={n => saveSetting({ wsRrp: n })} />
+          </div>
+        )}
+        {isManager && <button type="button" className="btn secondary" aria-expanded={filesOpen} onClick={() => setFilesOpen(o => !o)}>Files {filesOpen ? '▴' : '▾'}</button>}
       </div>
 
-      {isManager && (
-        <div className="section">
-          <div className="panel-title">Add files</div>
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', maxWidth: 900 }}>
-            <Drop title="Product Range List" hint="Once, to start: that tab of the Liewood Master File as a CSV (File, Download, CSV) or Excel." accept=".csv,.xlsx" busy={busy} onFile={f => void importList(f)} />
-            <Drop title="A season file" hint="Each season: Liewood's Product Data file, and the Customer Forecast Form (.xlsx, every tab is read)." accept=".xlsx" busy={busy} onFile={f => void addSeasonFile(f)} />
+      {isManager && filesOpen && (
+        <div className="section" style={{ maxWidth: 900 }}>
+          <div className="acct-region" style={{ fontSize: 13.5, marginBottom: 8 }}>Add both files once each season. When a sales order is uploaded on the Orders tab, its new SKUs are filled in from them. The delivery to Australia, ranged, status and the proposed RRP are typed in here and never changed by a file.</div>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+            <Drop title="Liewood Product Data file" hint="From Liewood: EUR prices and drop dates." accept=".xlsx" busy={busy} onFile={f => void addSeasonFile(f)} />
+            <Drop title="Forecast Pricing File" hint="Ours: category, order increment and AUD RRP." accept=".xlsx" busy={busy} onFile={f => void addSeasonFile(f)} />
           </div>
-          {msg && <div className={msg.ok ? 'save-msg ok' : 'save-msg err'} role={msg.ok ? 'status' : 'alert'} style={{ maxWidth: 900 }}>{msg.text}</div>}
           {data && data.files.length > 0 && (
             <div className="acct-region" style={{ marginTop: 10, fontSize: 13 }}>
-              Season files in Radar: {data.files.map((f, k) => <span key={k}>{k ? '; ' : ''}{f.file} ({f.kind === 'forecast' ? 'Forecast Form' : 'Product Data'}, {f.skus.toLocaleString('en-AU')} SKUs, {shortDay(f.at)})</span>)}
+              In Radar now: {data.files.map((f, k) => <span key={k}>{k ? ' · ' : ''}{f.file} ({f.kind === 'forecast' ? 'Forecast Pricing File' : 'Product Data'}, {f.skus.toLocaleString('en-AU')} SKUs, {shortDay(f.at)})</span>)}
+            </div>
+          )}
+          {!hasStatuses && items.length > 0 && (
+            <div style={{ marginTop: 12 }}>
+              <Drop title="Bring in the statuses, once" hint="The Liewood Master File as Excel. Only the status colours and the typed-over distributor prices are taken; nothing else changes." accept=".xlsx" busy={busy} onFile={f => void importStatuses(f)} />
             </div>
           )}
         </div>
       )}
+      {msg && <div className={msg.ok ? 'save-msg ok' : 'save-msg err'} role={msg.ok ? 'status' : 'alert'} style={{ maxWidth: 900 }}>{msg.text}</div>}
 
       <div className="section">
         {err && <div className="save-msg err" role="alert">{err}</div>}
         {!err && !data && <div className="acct-region">Loading…</div>}
         {data && data.orderSkusNotInRange > 0 && (
-          <div className="save-msg err" style={{ maxWidth: 900 }}>{data.orderSkusNotInRange} SKU{data.orderSkusNotInRange === 1 ? ' is' : 's are'} on uploaded Liewood sales orders but not in the range. Import the Product Range List for older SKUs, and add the season's Product Data file and Customer Forecast Form for new ones.</div>
+          <div className="save-msg err" style={{ maxWidth: 900 }}>{data.orderSkusNotInRange} SKU{data.orderSkusNotInRange === 1 ? ' is' : 's are'} on uploaded Liewood sales orders but not in the range. Add the season's Liewood Product Data file and Forecast Pricing File (Files, above) to fill them in.</div>
         )}
-        {data && items.length === 0 && <div className="empty-state">The range is empty.{isManager ? ' Import the Product Range List above to start it.' : ''}</div>}
+        {data && items.length === 0 && <div className="empty-state">The range is empty.</div>}
         {items.length > 0 && (
           <>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
-              <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search SKU, EAN, name, colour" style={{ ...field, width: 260 }} />
-              <select value={ranged} onChange={e => setRanged(e.target.value)} style={field}>
-                <option value="all">Ranged: all</option>
-                {rangedValues.map(v => <option key={v} value={v}>Ranged: {v}</option>)}
-                <option value="blank">Ranged: not decided</option>
-              </select>
-              <select value={check} onChange={e => setCheck(e.target.value as 'all' | PriceCheck)} style={field}>
-                <option value="all">Price check: all</option>
-                {(Object.keys(PRICE_CHECK) as PriceCheck[]).map(k => <option key={k} value={k}>{PRICE_CHECK[k].label} ({counts[k] ?? 0})</option>)}
-              </select>
-              <select value={season} onChange={e => setSeason(e.target.value)} style={field}>
-                <option value="all">Season: all</option>
-                {seasons.map(s => <option key={s} value={s}>{s}</option>)}
-              </select>
-              <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={onOrders} onChange={e => setOnOrders(e.target.checked)} /> On uploaded orders</label>
-              <span className="acct-region" style={{ fontSize: 13 }}>{shown.length.toLocaleString('en-AU')} of {items.length.toLocaleString('en-AU')} SKUs</span>
+            <div className="lwr-chips" role="group" aria-label="Status">
+              {chip(null, 'All', items.length)}
+              {chip(IN_RANGE, 'In range', inRange, 'var(--panel)')}
+              {statuses.map(s => chip(s, s, statusCount[s] ?? 0, STATUS_TONE[s] ?? '#eee'))}
             </div>
-            <div style={{ overflow: 'auto', maxHeight: '75vh', border: '1px solid var(--line)', borderRadius: 4, background: 'var(--panel)' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                <thead><tr>
-                  <th style={th}>SKU</th><th style={th}>Name</th><th style={th}>Colour</th><th style={th}>Season</th><th style={th}>Category</th><th style={th}>Ranged</th>
-                  <th style={{ ...th, textAlign: 'right' }} title="Order increment (Master File column L)">Incr.</th>
-                  <th style={th} title="Drop delivery to EUR (Master File column M), from Liewood's Product Data file">Drop EUR</th>
-                  <th style={th} title="Drop delivery to Australia (Master File column O), typed in">Drop AUS</th>
-                  {isManager && <th style={{ ...th, textAlign: 'right' }} title="Liewood's wholesale price in EUR: STOCK, or PRE when there is no STOCK price">W/S EUR</th>}
-                  <th style={{ ...th, textAlign: 'right' }}>Proposed RRP</th><th style={{ ...th, textAlign: 'right' }}>DEAR RRP</th><th style={th}>Price check</th>
-                  <th style={{ ...th, textAlign: 'right' }} title="Units on the uploaded Liewood sales orders">Ordered</th><th style={{ ...th, textAlign: 'right' }}>DEAR available</th>
-                </tr></thead>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', margin: '10px 0' }}>
+              <input className="lwr-field" value={q} onChange={e => setQ(e.target.value)} placeholder="Search SKU, EAN, name, colour" style={{ width: 240 }} aria-label="Search" />
+              <select className="lwr-field" value={season} onChange={e => setSeason(e.target.value)} aria-label="Season"><option value="all">All seasons</option>{seasons.map(s => <option key={s} value={s}>{s}</option>)}</select>
+              <select className="lwr-field" value={cat} onChange={e => setCat(e.target.value)} aria-label="Category"><option value="all">All categories</option>{cats.map(s => <option key={s} value={s}>{s}</option>)}</select>
+              <select className="lwr-field" value={check} onChange={e => setCheck(e.target.value as 'all' | PriceCheck)} aria-label="Price check">
+                <option value="all">Price check: all</option>
+                {(Object.keys(PRICE_CHECK) as PriceCheck[]).map(k => <option key={k} value={k}>{PRICE_CHECK[k].label} ({checkCount[k] ?? 0})</option>)}
+              </select>
+              <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={onOrders} onChange={e => setOnOrders(e.target.checked)} /> Only SKUs on orders</label>
+              <span style={{ flex: 1 }} />
+              <span className="acct-region" style={{ fontSize: 13 }}>Show:</span>
+              {toggle('product', 'Product details')}{toggle('so', 'Sales orders')}{toggle('price', isManager ? 'Pricing' : 'Prices')}
+            </div>
+            <div className="acct-region" style={{ fontSize: 13, marginBottom: 6 }}>{shown.length.toLocaleString('en-AU')} of {items.length.toLocaleString('en-AU')} SKUs</div>
+
+            <div className="lwr-wrap">
+              <table className="lwr">
+                <thead>
+                  <tr className="band">
+                    <th className="g-product s1">Product</th><th className="g-product s2" />
+                    {groups.filter(g => g.on).map(g => <th key={g.key} className={g.cls} colSpan={g.cols}>{g.label}</th>)}
+                  </tr>
+                  <tr className="cols">
+                    <th className="g-product s1">SKU<br /><span className="sub">EAN</span></th><th className="g-product s2">Name</th>
+                    {show.product && <>
+                      <th className="g-product">Season</th><th className="g-product">Essential</th><th className="g-product">Category</th><th className="g-product">Product type</th><th className="g-product">Colour</th>
+                      <th className="g-product num" title="Order increment from Liewood (the Master File, then the Forecast Pricing File)">Liewood<br />incr.</th>
+                      <th className="g-product num" title="Order increment on the product in DEAR">DEAR<br />incr.</th>
+                    </>}
+                    <th className="g-delivery">Drop to EUR<br /><span className="sub">Product Data file</span></th><th className="g-delivery">Drop to AUS<br /><span className="sub">typed in</span></th>
+                    <th className="g-range">Confirmed<br />to range</th><th className="g-range">Status</th>
+                    {show.so && <>
+                      {orders.map(o => <th key={o.id} className="g-so so" title={`Open ${o.so}${o.name ? ' ' + o.name : ''}`}><Link to={`/liewood/${o.id}`}>{o.so}</Link>{o.name && <span className="sub nm">{o.name}</span>}</th>)}
+                      <th className="g-so num">Total<br />ordered</th>
+                    </>}
+                    {show.price && (isManager ? <>
+                      <th className="g-price num" title="Liewood's wholesale price">W/S<br />EUR</th>
+                      <th className="g-price num" title="W/S EUR x 0.75, unless a price is typed in">Distributor<br />EUR</th>
+                      <th className="g-price num" title="Distributor EUR x EUR/AUD">Purchase<br />AUD</th>
+                      <th className="g-price num" title="Purchase AUD + freight">Landed<br />AUD</th>
+                      <th className="g-price num" title="Landed AUD x 4">Estimated<br />RRP</th>
+                      <th className="g-price num">Proposed<br />RRP</th>
+                      <th className="g-price num" title="Wholesale AUD = Proposed RRP / 1.1 x wholesale/RRP. Margin = (wholesale AUD - landed AUD) / wholesale AUD">Margin</th>
+                      <th className="g-price num">DEAR<br />RRP</th><th className="g-price">Price check</th>
+                    </> : <>
+                      <th className="g-price num">Proposed<br />RRP</th><th className="g-price num">DEAR<br />RRP</th><th className="g-price">Price check</th>
+                    </>)}
+                  </tr>
+                </thead>
                 <tbody>
-                  {shown.slice(0, limit).map(i => (
-                    <tr key={i.sku}>
-                      <td style={{ ...td, whiteSpace: 'nowrap' }}>{i.sku}{i.ean && <div className="acct-region" style={{ fontSize: 11.5 }}>{i.ean}</div>}</td>
-                      <td style={td}>{i.name}{i.essential && /^yes$/i.test(i.essential) && <> <span className="pill teal">Essential</span></>}</td>
-                      <td style={td}>{i.colour}</td>
-                      <td style={{ ...td, whiteSpace: 'nowrap' }}>{i.season}</td>
-                      <td style={td}>{i.category}{i.productType && <div className="acct-region" style={{ fontSize: 11.5 }}>{i.productType}</div>}</td>
-                      <td style={td}>{isManager ? <EditCell value={i.ranged ?? ''} width={70} placeholder="Y / N" onSave={async v => { await save(i.sku, { ranged: v })(); setItem(i.sku, { ranged: v || null }); }} /> : i.ranged}</td>
-                      <td style={num}>{i.orderIncrement ?? ''}</td>
-                      <td style={{ ...td, whiteSpace: 'nowrap' }}>{i.dropEur}</td>
-                      <td style={td}>{isManager ? <EditCell value={i.dropAus ?? ''} width={110} placeholder="e.g. July 2026" onSave={async v => { await save(i.sku, { dropAus: v })(); setItem(i.sku, { dropAus: v || null }); }} /> : i.dropAus}</td>
-                      {isManager && <td style={num}>{eur(i.wspEur)}</td>}
-                      <td style={num}>{isManager
-                        ? <EditCell value={i.proposedRrp == null ? '' : i.proposedRrp.toFixed(2)} width={72} onSave={async v => { await save(i.sku, { proposedRrp: v })(); const p = v ? Math.round(Number(v.replace(/[$,]/g, '')) * 100) / 100 : null; setItem(i.sku, { proposedRrp: p, check: !i.inDear || i.dearRrp == null ? 'not_in_dear' : p == null ? 'no_proposed' : Math.abs(p - i.dearRrp) < 0.005 ? 'match' : 'differs' }); }} />
-                        : aud(i.proposedRrp)}</td>
-                      <td style={num}>{aud(i.dearRrp)}</td>
-                      <td style={td}><span className={`pill ${PRICE_CHECK[i.check].tone}`}>{PRICE_CHECK[i.check].label}</span></td>
-                      <td style={num} title={i.ordered.map(o => `${o.so}: ${o.qty}`).join('\n')}>{i.orderedTotal || ''}</td>
-                      <td style={num}>{i.inDear ? (i.available ?? 0).toLocaleString('en-AU') : ''}</td>
-                    </tr>
-                  ))}
+                  {shown.slice(0, limit).map(i => {
+                    const p = isManager ? rangePrices(i, settings) : null, qty = new Map(i.ordered.map(o => [o.id, o.qty]));
+                    return (
+                      <tr key={i.sku} style={{ background: i.status ? STATUS_TONE[i.status] ?? '#eee' : undefined }}>
+                        <td className="s1"><div className="sku"><ProductPhoto url={i.imageUrl} name={i.name ?? i.sku} sku={i.sku} size={36} /><div><code>{i.sku}</code>{i.ean && <small>{i.ean}</small>}</div></div></td>
+                        <td className="s2" title={i.name ?? ''}>{i.name}</td>
+                        {show.product && <>
+                          <td>{i.season}</td><td>{i.essential && /^yes$/i.test(i.essential) ? <span className="pill teal">YES</span> : i.essential}</td>
+                          <td>{i.category}</td><td>{i.productType}</td><td>{i.colour}</td>
+                          <td className="num">{i.orderIncrement ?? ''}</td><td className="num" title={i.inDear ? '' : 'Not in DEAR'}>{i.dearIncrement ?? ''}</td>
+                        </>}
+                        <td>{i.dropEur}</td>
+                        <td>{isManager ? <EditCell value={i.dropAus ?? ''} width={110} placeholder="e.g. July 2026" title="Drop delivery to Australia" onSave={v => save(i.sku, { dropAus: v }, { dropAus: v || null })} /> : i.dropAus}</td>
+                        <td>{isManager ? <EditCell value={i.ranged ?? ''} width={118} placeholder="Y / N" title="Confirmed to range" onSave={v => save(i.sku, { ranged: v }, { ranged: v || null })} /> : i.ranged}</td>
+                        <td>{isManager
+                          ? <select className="lwr-in" value={i.status ?? IN_RANGE} aria-label={`Status of ${i.sku}`} onChange={e => { const v = e.target.value; void save(i.sku, { status: v }, { status: v || null }).catch(x => window.alert((x as Error).message)); }}>
+                              <option value={IN_RANGE}>In range</option>{statuses.map(s => <option key={s} value={s}>{s}</option>)}
+                            </select>
+                          : (i.status ?? 'In range')}</td>
+                        {show.so && <>
+                          {orders.map(o => { const n = qty.get(o.id); return <td key={o.id} className={`num so${n === 0 ? ' zero' : ''}`}>{n ?? ''}</td>; })}
+                          <td className="num tot">{i.orderedTotal || ''}</td>
+                        </>}
+                        {show.price && (isManager ? <>
+                          <td className="num">{money(i.wspEur)}</td>
+                          <td className="num">{p || i.distributorEur != null
+                            ? <EditCell value={i.distributorEur == null ? '' : money(i.distributorEur)} placeholder={p && !p.typed ? money(p.distributor) : ''} width={70} right className={i.distributorEur != null ? 'typed' : ''}
+                                disabled={!data?.pricingReady} title={!data?.pricingReady ? 'Typing a distributor price needs a small database change first (liewood-range-pricing.sql).' : i.distributorEur != null ? 'Typed in. Clear it to go back to W/S EUR x 0.75.' : 'W/S EUR x 0.75. Type a price to use a different one.'}
+                                onSave={v => save(i.sku, { distributorEur: v }, { distributorEur: toPrice(v) })} />
+                            : ''}</td>
+                          <td className="num">{money(p?.purchase)}</td><td className="num">{money(p?.landed)}</td><td className="num">{money(p?.estimatedRrp)}</td>
+                          <td className="num"><EditCell value={money(i.proposedRrp)} width={70} right title="Proposed RRP" onSave={v => {
+                            const r = toPrice(v);
+                            return save(i.sku, { proposedRrp: v }, { proposedRrp: r, check: !i.inDear || i.dearRrp == null ? 'not_in_dear' : r == null ? 'no_proposed' : Math.abs(r - i.dearRrp) < 0.005 ? 'match' : 'differs' });
+                          }} /></td>
+                          <td className={`num${p?.margin != null && p.margin < 0 ? ' neg' : ''}`}>{pct(p?.margin)}</td>
+                          <td className="num">{money(i.dearRrp)}</td><td><span className={`pill ${PRICE_CHECK[i.check].tone}`}>{PRICE_CHECK[i.check].label}</span></td>
+                        </> : <>
+                          <td className="num">{money(i.proposedRrp)}</td><td className="num">{money(i.dearRrp)}</td><td><span className={`pill ${PRICE_CHECK[i.check].tone}`}>{PRICE_CHECK[i.check].label}</span></td>
+                        </>)}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
             {shown.length > limit && <div style={{ marginTop: 8 }}><button type="button" className="btn secondary" onClick={() => setLimit(l => l + PAGE)}>Show {Math.min(PAGE, shown.length - limit)} more</button></div>}
-            <div className="acct-region" style={{ marginTop: 8, fontSize: 13 }}>Hover over Ordered to see each sales order. DEAR RRP and stock come from DEAR every hour. Nothing here changes DEAR.</div>
+            <div className="acct-region" style={{ marginTop: 8, fontSize: 13 }}>
+              Click a photo to see it large. The sales order columns are the orders on the Orders tab. DEAR's RRP and increment come from DEAR every hour. Nothing here changes DEAR.
+              {isManager && ' Distributor EUR in grey is W/S EUR x 0.75; in bold it was typed in.'}
+            </div>
           </>
         )}
       </div>
