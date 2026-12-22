@@ -1,3 +1,4 @@
+import { shipmentsFor } from './aiShipments';
 import { prisma } from './prisma';
 import { territoryWhere, canSeeAccount } from './territory';
 import { helpers, DataError, visibleIds } from './aiData';
@@ -153,6 +154,7 @@ export async function orderDetails(ctx: Ctx, ref: unknown): Promise<string> {
     followUp: { next: fu.next, firstDueOn: fu.fu1Due, secondSetFor: day(q.follow_up_at), firstDoneOn: day(q.fu1_done_on), secondDoneOn: day(q.fu2_done_on) },
     heldPrepayment: held.map(h => ({ kind: h.kind, amount: h.amount, reserved: h.reserved, freeToReserve: h.free, reservable: h.reservable, released: h.released })),
     creditReservations: reservations.map(x => ({ amount: x.amount, from: x.account, to: x.forAccount, creditNote: x.creditNo, status: x.status, note: clip(x.note, 200) })),
+    shipments: shipmentsFor(q.fulfilments, q.shipments),   // carrier and tracking number from DEAR; empty means DEAR holds none yet
     invoices: docs.slice(0, 20).map(simple), creditNotes: cn.slice(0, 20).map(simple),
     lines: lines.map(l => ({ sku: l.sku, product: l.product, brand: l.brand, qty: l.qty, unitPrice: l.unit_price, discount: l.discount, lineTotal: l.line_total })),
     orderLog: notes.map(n => ({ date: day(n.occurred_at), type: n.type, by: n.rep, note: clip(n.note) })),
