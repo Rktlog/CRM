@@ -6,6 +6,9 @@ type Block = {
   key: string; label: string; kind: 'month' | 'quarter' | 'half'; years: number[]; status: 'done' | 'partial' | 'future';
   values: Record<string, number[]>; variance: Record<string, number | null>;
 };
+type NewMonth = { key: string; year: number; month: number; status: 'done' | 'partial' | 'future'; rows: Record<string, { customers: number; total: number }>; newCustomers: number; reactivatedCustomers: number };
+type NewData = { fy: number; months: NewMonth[]; rows: string[]; afterMonths: number };
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 type Data = { fy: number; fyYears: number[]; rows: string[]; blocks: Block[]; asOf: string };
 
 const money = (n: number) => n.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -25,11 +28,15 @@ export default function Ellen() {
   const [fy, setFy] = useState(thisFy);
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [nb, setNb] = useState<NewData | null>(null);
+  const [nbError, setNbError] = useState<string | null>(null);
 
   useEffect(() => {
     if (role !== 'manager') return;
     setData(null); setError(null);
     apiGet(`/reports/ellen?fy=${fy}`).then(setData).catch(e => setError(e.message));
+    setNb(null); setNbError(null);
+    apiGet(`/reports/ellen/new-business?fy=${fy}`).then(setNb).catch(e => setNbError(e.message));
   }, [fy, role]);
 
   if (role !== 'manager') return <div className="empty-state">The Ellen report is for managers.</div>;
@@ -96,6 +103,61 @@ export default function Ellen() {
               </div>
             </div>
           ))}
+          <div className="card" style={{ marginBottom: 16 }}>
+            <h3 style={{ marginTop: 0 }}>New &amp; Reactivated Business</h3>
+            <p style={{ color: 'var(--muted)', fontSize: 13, marginTop: 0 }}>
+              <b>New</b> is a customer's very first invoice, counted once in that month. <b>Reactivated</b> is a customer's first invoice after more than {nb?.afterMonths ?? 12} months without one, counted once in that month.
+              Their later orders are not counted again. Total is what they were invoiced that month, goods ex GST, credit notes not taken off. Counted by invoice month, like the tables above.
+              Personal, marketing and warranty accounts and the internal accounts are left out. Ellen's sheet counted a returning customer in every month they ordered, so these numbers will be lower than hers.
+            </p>
+            {nbError && <div style={{ color: 'var(--rust)', fontSize: 13 }}>Couldn't load: {nbError}</div>}
+            {!nb && !nbError && <div style={{ color: 'var(--muted)', fontSize: 13 }}>Loading…</div>}
+            {nb && (
+              <div className="ledger-table-scroll">
+                <table className="ellen-table">
+                  <thead>
+                    <tr>
+                      <th />
+                      {nb.months.map(m => <th key={m.key} colSpan={2} className="num-col" style={{ textAlign: 'center', fontWeight: 800, fontSize: 14, color: '#111', borderLeft: '1px solid var(--line)' }}>{MONTH_NAMES[m.month]} {m.year}{m.status === 'partial' ? ' (so far)' : m.status === 'future' ? ' (not started)' : ''}</th>)}
+                    </tr>
+                    <tr>
+                      <th />
+                      {nb.months.flatMap(m => [
+                        <th key={`${m.key}-c`} className="num-col" style={{ fontWeight: 700, borderLeft: '1px solid var(--line)' }}>Customers</th>,
+                        <th key={`${m.key}-t`} className="num-col" style={{ fontWeight: 700 }}>Total</th>,
+                      ])}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {nb.rows.map(row => (
+                      <tr key={row}>
+                        <td style={{ whiteSpace: 'nowrap' }}>{row}</td>
+                        {nb.months.flatMap(m => [
+                          <td key={`${m.key}-c`} className="num-col" style={{ borderLeft: '1px solid var(--line)', color: m.status === 'future' ? 'var(--muted)' : undefined }}>{m.status === 'future' ? '–' : m.rows[row].customers}</td>,
+                          <td key={`${m.key}-t`} className="num-col" style={{ color: m.status === 'future' ? 'var(--muted)' : undefined }}>{m.status === 'future' ? '–' : money(m.rows[row].total)}</td>,
+                        ])}
+                      </tr>
+                    ))}
+                    <tr style={{ fontWeight: 600, background: 'var(--bg)' }}>
+                      <td>Total</td>
+                      {nb.months.flatMap(m => [
+                        <td key={`${m.key}-c`} className="num-col" style={{ borderLeft: '1px solid var(--line)' }}>{m.status === 'future' ? '–' : m.newCustomers + m.reactivatedCustomers}</td>,
+                        <td key={`${m.key}-t`} className="num-col">{m.status === 'future' ? '–' : money(nb.rows.reduce((t, r) => t + m.rows[r].total, 0))}</td>,
+                      ])}
+                    </tr>
+                    <tr style={{ color: 'var(--muted)' }}>
+                      <td>of which new</td>
+                      {nb.months.flatMap(m => [<td key={`${m.key}-c`} className="num-col" style={{ borderLeft: '1px solid var(--line)' }}>{m.status === 'future' ? '–' : m.newCustomers}</td>, <td key={`${m.key}-t`} />])}
+                    </tr>
+                    <tr style={{ color: 'var(--muted)' }}>
+                      <td>of which reactivated</td>
+                      {nb.months.flatMap(m => [<td key={`${m.key}-c`} className="num-col" style={{ borderLeft: '1px solid var(--line)' }}>{m.status === 'future' ? '–' : m.reactivatedCustomers}</td>, <td key={`${m.key}-t`} />])}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </>
       )}
     </div>
