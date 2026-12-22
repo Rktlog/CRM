@@ -92,7 +92,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'order_details',
-    description: 'EVERYTHING saved about one order: the customer and contact, status, what has been paid and what is owing, the invoices and credit notes, held prepayment, the follow-up schedule, every line, the team log on the order and emails that mention it. Use it whenever someone asks about a particular order or quote. Give the order number, like SQ37604.',
+    description: 'EVERYTHING saved about one order: the customer and contact, status, what has been paid and what is owing, the invoices and credit notes, held prepayment, the shipments (carrier, ship date and tracking number with its link, as DEAR holds them; an empty list means DEAR has none yet, so say that and do not guess), the follow-up schedule, every line, the team log on the order and emails that mention it. Use it whenever someone asks about a particular order or quote. Give the order number, like SQ37604.',
     input_schema: { type: 'object', properties: { orderNo: { type: 'string', description: 'The order number, like SQ37604' } }, required: ['orderNo'] },
   },
   {
