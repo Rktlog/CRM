@@ -5,6 +5,7 @@ import { isHistory, isOwing } from '../lib/orderSource';
 import { NOT_A_SALE, isChargeLine, isHistoryOrder, salesOf } from '../lib/salesRules';
 import { creditSalesFor, creditSalesMisc } from '../lib/creditSales';
 import { buildEllen, ellenRowFor, CUSTOM_BRAND, type EllenSale } from '../lib/ellenTable';
+import { buildNewBusiness, type NewBizCustomer } from '../lib/ellenNew';
 
 export const reportsRouter = Router();
 
@@ -294,6 +295,34 @@ reportsRouter.get('/ellen', async (req, res) => {
     ...credits.map(c => ({ amount: c.amount, sentAt: c.sentAt, row: ellenRowFor(regionOf.get(c.accountId)) })),
   ].filter(s => s.sentAt >= from && s.sentAt < to);
   res.json({ ...buildEllen(sales, fy, now), asOf: now.toISOString() });
+});
+
+// Manager-only: the "New & Reactivated Business" block of the Ellen page. A customer is NEW in the month of their first invoice ever, and REACTIVATED in the
+// month of their first invoice after more than 12 months without one (see ellenNew.ts). Needs each customer's whole invoice history, so it is its own call
+// and the main Ellen table does not wait for it. Personal, marketing and warranty accounts and the two internal accounts are left out.
+reportsRouter.get('/ellen/new-business', async (req, res) => {
+  if (req.rep!.role !== 'manager') return res.status(403).json({ error: 'The Ellen report is for managers' });
+  const now = new Date();
+  const fy = Number(req.query.fy) || fyStart(now).getFullYear();
+  if (!Number.isInteger(fy) || fy < 2000 || fy > now.getFullYear() + 1) return res.status(400).json({ error: 'Invalid year' });
+  const INTERNAL = ['rhino rhino test', 'rhino rhino marketing'];
+  const accounts = (await prisma.account.findMany({ select: { id: true, name: true, region: true, misc: true, category: true } }))
+    .filter(a => !a.misc && (a.category ?? '').trim().toLowerCase() !== 'personal' && !INTERNAL.includes(a.name.trim().toLowerCase()));
+  const ids = new Set(accounts.map(a => a.id));
+  const quotes = await prisma.quote.findMany({
+    where: { accountId: { in: [...ids] } },
+    select: { accountId: true, amount: true, sentAt: true, source: true, number: true, paid: true, invoiceDate: true,
+              fulfillmentStatus: true, goodsTotal: true, taxTotal: true, invoices: true, creditNotes: true },
+  });
+  const salesBy = new Map<string, { date: Date; amount: number }[]>();
+  for (const s of salesOf(quotes)) {
+    if (s.isCredit || s.amount <= 0) continue;
+    const l = salesBy.get(s.accountId) ?? [];
+    l.push({ date: s.sentAt, amount: s.amount });
+    salesBy.set(s.accountId, l);
+  }
+  const customers: NewBizCustomer[] = accounts.filter(a => salesBy.has(a.id)).map(a => ({ id: a.id, region: a.region, sales: salesBy.get(a.id)! }));
+  res.json({ ...buildNewBusiness(customers, fy, now), asOf: now.toISOString() });
 });
 
 // Manager-only: how much activity each rep has logged recently.
