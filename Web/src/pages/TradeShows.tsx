@@ -5,6 +5,8 @@ import { useMe } from '../lib/useMe';
 import TsShowForm from '../components/TsShowForm';
 import TsPastShows from '../components/TsPastShows';
 import TsHidden from '../components/TsHidden';
+import ManualBox from '../components/ManualBox';
+import { TRADE_SHOWS } from '../lib/manual';
 import { RevealBar, useReveal } from '../lib/reveal';
 import { $, errMsg, shortDay, type FollowUpItem, type Show } from '../lib/tradeshow';
 import type { PastListItem } from '../lib/tsExtra';
@@ -55,6 +57,7 @@ export default function TradeShows() {
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, flexWrap: 'wrap' }}><h1 style={{ margin: 0 }}>Trade Shows</h1><Link to="/trade-shows/compare">Compare shows</Link></div>
       <div className="acct-region" style={{ marginBottom: 14, maxWidth: 700 }}>Write orders and take leads at a show. Each order is emailed to sales with the file DEAR imports, and every order and lead gets a follow-up a week later.</div>
       {err && <div className="save-msg err" role="alert">{err}</div>}
+      <ManualBox section={TRADE_SHOWS} title="Trade show manual" />
       <div className="section">
         <div style={{ display: 'flex', gap: 12, alignItems: 'baseline' }}><div className="panel-title" style={{ flex: 1 }}>Shows</div>{isManager && !adding && <button type="button" className="btn secondary" onClick={() => setPast(p => !p)}>{past ? 'Close past shows' : 'Add past shows from Excel'}</button>}{isManager && !adding && <button type="button" className="btn" onClick={() => setAdding(true)}>New show</button>}</div>
         {isManager && past && <TsPastShows onSaved={load} />}
