@@ -108,7 +108,7 @@ export default function Ellen() {
             <h3 style={{ marginTop: 0 }}>New &amp; Reactivated Business</h3>
             <p style={{ color: 'var(--muted)', fontSize: 13, marginTop: 0 }}>
               <b>New</b> is a customer's very first invoice, counted once in that month. <b>Reactivated</b> is a customer's first invoice after more than {nb?.afterMonths ?? 12} months without one, counted once in that month.
-              Their later orders are not counted again. New and Reactivated are the number of customers. Total is the dollar value they were invoiced that month, both kinds together, goods ex GST, credit notes not taken off. Counted by invoice month, like the tables above.
+              Their later orders are not counted again. New and Reactivated are the number of customers. The dollar columns are what they were invoiced that month (goods ex GST, credit notes not taken off): New $, Reactivated $ and the two together. Counted by invoice month, like the tables above.
               Personal, marketing and warranty accounts and the internal accounts are left out. Ellen's sheet counted a returning customer in every month they ordered, so these numbers will be lower than hers.
             </p>
             {nbError && <div style={{ color: 'var(--rust)', fontSize: 13 }}>Couldn't load: {nbError}</div>}
@@ -123,14 +123,16 @@ export default function Ellen() {
                     <thead>
                       <tr>
                         <th />
-                        {nb.months.map(m => <th key={m.key} colSpan={3} className="num-col" style={{ textAlign: 'center', fontWeight: 800, fontSize: 14, color: '#111', borderLeft: '1px solid var(--line)' }}>{MONTH_NAMES[m.month]} {m.year}{m.status === 'partial' ? ' (so far)' : fut(m) ? ' (not started)' : ''}</th>)}
+                        {nb.months.map(m => <th key={m.key} colSpan={5} className="num-col" style={{ textAlign: 'center', fontWeight: 800, fontSize: 14, color: '#111', borderLeft: '1px solid var(--line)' }}>{MONTH_NAMES[m.month]} {m.year}{m.status === 'partial' ? ' (so far)' : fut(m) ? ' (not started)' : ''}</th>)}
                       </tr>
                       <tr>
                         <th />
                         {nb.months.flatMap(m => [
                           <th key={`${m.key}-n`} className="num-col" style={{ ...head, borderLeft: '1px solid var(--line)' }}>New</th>,
                           <th key={`${m.key}-r`} className="num-col" style={head}>Reactivated</th>,
-                          <th key={`${m.key}-t`} className="num-col" style={head}>Total</th>,
+                          <th key={`${m.key}-nd`} className="num-col" style={head}>New $</th>,
+                          <th key={`${m.key}-rd`} className="num-col" style={head}>Reactivated $</th>,
+                          <th key={`${m.key}-t`} className="num-col" style={head}>Total $</th>,
                         ])}
                       </tr>
                     </thead>
@@ -141,6 +143,8 @@ export default function Ellen() {
                           {nb.months.flatMap(m => [
                             <td key={`${m.key}-n`} className="num-col" style={{ borderLeft: '1px solid var(--line)', color: fut(m) ? 'var(--muted)' : undefined }}>{fut(m) ? '–' : m.newRows[row].customers}</td>,
                             <td key={`${m.key}-r`} className="num-col" style={{ color: fut(m) ? 'var(--muted)' : undefined }}>{fut(m) ? '–' : m.reactivatedRows[row].customers}</td>,
+                            <td key={`${m.key}-nd`} className="num-col" style={{ color: fut(m) ? 'var(--muted)' : undefined }}>{fut(m) ? '–' : money(m.newRows[row].total)}</td>,
+                            <td key={`${m.key}-rd`} className="num-col" style={{ color: fut(m) ? 'var(--muted)' : undefined }}>{fut(m) ? '–' : money(m.reactivatedRows[row].total)}</td>,
                             <td key={`${m.key}-t`} className="num-col" style={{ color: fut(m) ? 'var(--muted)' : undefined }}>{fut(m) ? '–' : money(m.newRows[row].total + m.reactivatedRows[row].total)}</td>,
                           ])}
                         </tr>
@@ -150,6 +154,8 @@ export default function Ellen() {
                         {nb.months.flatMap(m => [
                           <td key={`${m.key}-n`} className="num-col" style={{ borderLeft: '1px solid var(--line)' }}>{fut(m) ? '–' : nb.rows.reduce((t, r) => t + m.newRows[r].customers, 0)}</td>,
                           <td key={`${m.key}-r`} className="num-col">{fut(m) ? '–' : nb.rows.reduce((t, r) => t + m.reactivatedRows[r].customers, 0)}</td>,
+                          <td key={`${m.key}-nd`} className="num-col">{fut(m) ? '–' : money(nb.rows.reduce((t, r) => t + m.newRows[r].total, 0))}</td>,
+                          <td key={`${m.key}-rd`} className="num-col">{fut(m) ? '–' : money(nb.rows.reduce((t, r) => t + m.reactivatedRows[r].total, 0))}</td>,
                           <td key={`${m.key}-t`} className="num-col">{fut(m) ? '–' : money(sum(m, c => c.total))}</td>,
                         ])}
                       </tr>
