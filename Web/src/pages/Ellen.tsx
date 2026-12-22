@@ -6,7 +6,8 @@ type Block = {
   key: string; label: string; kind: 'month' | 'quarter' | 'half'; years: number[]; status: 'done' | 'partial' | 'future';
   values: Record<string, number[]>; variance: Record<string, number | null>;
 };
-type NewMonth = { key: string; year: number; month: number; status: 'done' | 'partial' | 'future'; rows: Record<string, { customers: number; total: number }>; newCustomers: number; reactivatedCustomers: number };
+type NewCell = { customers: number; total: number };
+type NewMonth = { key: string; year: number; month: number; status: 'done' | 'partial' | 'future'; newRows: Record<string, NewCell>; reactivatedRows: Record<string, NewCell> };
 type NewData = { fy: number; months: NewMonth[]; rows: string[]; afterMonths: number };
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 type Data = { fy: number; fyYears: number[]; rows: string[]; blocks: Block[]; asOf: string };
@@ -112,51 +113,49 @@ export default function Ellen() {
             </p>
             {nbError && <div style={{ color: 'var(--rust)', fontSize: 13 }}>Couldn't load: {nbError}</div>}
             {!nb && !nbError && <div style={{ color: 'var(--muted)', fontSize: 13 }}>Loading…</div>}
-            {nb && (
-              <div className="ledger-table-scroll">
-                <table className="ellen-table">
-                  <thead>
-                    <tr>
-                      <th />
-                      {nb.months.map(m => <th key={m.key} colSpan={2} className="num-col" style={{ textAlign: 'center', fontWeight: 800, fontSize: 14, color: '#111', borderLeft: '1px solid var(--line)' }}>{MONTH_NAMES[m.month]} {m.year}{m.status === 'partial' ? ' (so far)' : m.status === 'future' ? ' (not started)' : ''}</th>)}
-                    </tr>
-                    <tr>
-                      <th />
-                      {nb.months.flatMap(m => [
-                        <th key={`${m.key}-c`} className="num-col" style={{ fontWeight: 700, borderLeft: '1px solid var(--line)' }}>Customers</th>,
-                        <th key={`${m.key}-t`} className="num-col" style={{ fontWeight: 700 }}>Total</th>,
-                      ])}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {nb.rows.map(row => (
-                      <tr key={row}>
-                        <td style={{ whiteSpace: 'nowrap' }}>{row}</td>
-                        {nb.months.flatMap(m => [
-                          <td key={`${m.key}-c`} className="num-col" style={{ borderLeft: '1px solid var(--line)', color: m.status === 'future' ? 'var(--muted)' : undefined }}>{m.status === 'future' ? '–' : m.rows[row].customers}</td>,
-                          <td key={`${m.key}-t`} className="num-col" style={{ color: m.status === 'future' ? 'var(--muted)' : undefined }}>{m.status === 'future' ? '–' : money(m.rows[row].total)}</td>,
-                        ])}
-                      </tr>
-                    ))}
-                    <tr style={{ fontWeight: 600, background: 'var(--bg)' }}>
-                      <td>Total</td>
-                      {nb.months.flatMap(m => [
-                        <td key={`${m.key}-c`} className="num-col" style={{ borderLeft: '1px solid var(--line)' }}>{m.status === 'future' ? '–' : m.newCustomers + m.reactivatedCustomers}</td>,
-                        <td key={`${m.key}-t`} className="num-col">{m.status === 'future' ? '–' : money(nb.rows.reduce((t, r) => t + m.rows[r].total, 0))}</td>,
-                      ])}
-                    </tr>
-                    <tr style={{ color: 'var(--muted)' }}>
-                      <td>of which new</td>
-                      {nb.months.flatMap(m => [<td key={`${m.key}-c`} className="num-col" style={{ borderLeft: '1px solid var(--line)' }}>{m.status === 'future' ? '–' : m.newCustomers}</td>, <td key={`${m.key}-t`} />])}
-                    </tr>
-                    <tr style={{ color: 'var(--muted)' }}>
-                      <td>of which reactivated</td>
-                      {nb.months.flatMap(m => [<td key={`${m.key}-c`} className="num-col" style={{ borderLeft: '1px solid var(--line)' }}>{m.status === 'future' ? '–' : m.reactivatedCustomers}</td>, <td key={`${m.key}-t`} />])}
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            )}
+            {nb && (['new', 'reactivated'] as const).map(kind => {
+              const cells = (m: NewMonth) => (kind === 'new' ? m.newRows : m.reactivatedRows);
+              return (
+                <div key={kind} style={{ marginTop: 14 }}>
+                  <h4 style={{ margin: '0 0 6px' }}>{kind === 'new' ? 'New customers' : 'Reactivated customers'}</h4>
+                  <div className="ledger-table-scroll">
+                    <table className="ellen-table">
+                      <thead>
+                        <tr>
+                          <th />
+                          {nb.months.map(m => <th key={m.key} colSpan={2} className="num-col" style={{ textAlign: 'center', fontWeight: 800, fontSize: 14, color: '#111', borderLeft: '1px solid var(--line)' }}>{MONTH_NAMES[m.month]} {m.year}{m.status === 'partial' ? ' (so far)' : m.status === 'future' ? ' (not started)' : ''}</th>)}
+                        </tr>
+                        <tr>
+                          <th />
+                          {nb.months.flatMap(m => [
+                            <th key={`${m.key}-c`} className="num-col" style={{ fontWeight: 700, borderLeft: '1px solid var(--line)' }}>Customers</th>,
+                            <th key={`${m.key}-t`} className="num-col" style={{ fontWeight: 700 }}>Total</th>,
+                          ])}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {nb.rows.map(row => (
+                          <tr key={row}>
+                            <td style={{ whiteSpace: 'nowrap' }}>{row}</td>
+                            {nb.months.flatMap(m => [
+                              <td key={`${m.key}-c`} className="num-col" style={{ borderLeft: '1px solid var(--line)', color: m.status === 'future' ? 'var(--muted)' : undefined }}>{m.status === 'future' ? '–' : cells(m)[row].customers}</td>,
+                              <td key={`${m.key}-t`} className="num-col" style={{ color: m.status === 'future' ? 'var(--muted)' : undefined }}>{m.status === 'future' ? '–' : money(cells(m)[row].total)}</td>,
+                            ])}
+                          </tr>
+                        ))}
+                        <tr style={{ fontWeight: 600, background: 'var(--bg)' }}>
+                          <td>Total</td>
+                          {nb.months.flatMap(m => [
+                            <td key={`${m.key}-c`} className="num-col" style={{ borderLeft: '1px solid var(--line)' }}>{m.status === 'future' ? '–' : nb.rows.reduce((t, r) => t + cells(m)[r].customers, 0)}</td>,
+                            <td key={`${m.key}-t`} className="num-col">{m.status === 'future' ? '–' : money(nb.rows.reduce((t, r) => t + cells(m)[r].total, 0))}</td>,
+                          ])}
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </>
       )}

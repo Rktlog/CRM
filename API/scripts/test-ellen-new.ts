@@ -6,7 +6,8 @@ let pass = 0, fail = 0;
 const ok = (n: string, c: unknown, x = '') => { if (c) { pass++; console.log('PASS  ' + n); } else { fail++; console.log('FAIL  ' + n + (x ? '  ' + x : '')); } };
 const d = (y: number, m: number, day = 15) => new Date(y, m - 1, day);   // m is 1 to 12
 const now = new Date(2026, 11, 22);                                       // 22 Dec 2026
-const cell = (r: ReturnType<typeof buildNewBusiness>, y: number, m: number, row: string) => r.months.find(x => x.year === y && x.month === m - 1)!.rows[row];
+const cellOf = (r: ReturnType<typeof buildNewBusiness>, y: number, m: number, row: string) => { const x = r.months.find(v => v.year === y && v.month === m - 1)!; return { customers: x.newRows[row].customers + x.reactivatedRows[row].customers, total: x.newRows[row].total + x.reactivatedRows[row].total }; };
+const cell = cellOf;
 const mon = (r: ReturnType<typeof buildNewBusiness>, y: number, m: number) => r.months.find(x => x.year === y && x.month === m - 1)!;
 
 ok('the rule is 12 months for now', REACTIVATE_AFTER_MONTHS === 12);
@@ -32,11 +33,12 @@ ok('NSW and ACT share one row', cell(r, 2026, 10, 'NSW, ACT').customers === 1);
 ok('exactly 12 months is not back', cell(r, 2026, 9, 'QLD').customers === 0);
 ok('overseas customers go to Others', cell(r, 2026, 8, 'Others').customers === 1 && cell(r, 2026, 8, 'Others').total === 80);
 ok('credit notes and zero rows never make a customer new', cell(r, 2026, 8, 'VIC').customers === 1);
-ok('a short gap then a long gap counts once, at the long one', mon(r, 2026, 12).rows['WA'].customers === 1);
-ok('new and back are split per month', mon(r, 2026, 8).newCustomers === 2 && mon(r, 2026, 8).reactivatedCustomers === 0 && mon(r, 2026, 10).reactivatedCustomers === 1 && mon(r, 2026, 7).reactivatedCustomers === 1);
+ok('a short gap then a long gap counts once, at the long one', cell(r, 2026, 12, 'WA').customers === 1);
+ok('new and back are kept apart in every state', mon(r, 2026, 8).newRows['VIC'].customers === 1 && mon(r, 2026, 8).newRows['VIC'].total === 500 && mon(r, 2026, 8).newRows['Others'].customers === 1 && mon(r, 2026, 8).reactivatedRows['VIC'].customers === 0);
+ok('a customer who came back is under reactivated, not new', mon(r, 2026, 10).reactivatedRows['NSW, ACT'].customers === 1 && mon(r, 2026, 10).reactivatedRows['NSW, ACT'].total === 900 && mon(r, 2026, 10).newRows['NSW, ACT'].customers === 0 && mon(r, 2026, 7).reactivatedRows['NSW, ACT'].total === 200 && mon(r, 2026, 12).reactivatedRows['WA'].customers === 1);
 ok('months not yet started are marked, this month is partial, past months done', mon(r, 2027, 3).status === 'future' && mon(r, 2026, 12).status === 'partial' && mon(r, 2026, 11).status === 'done');
 ok('the rule can be changed: with 24 months, customer c is not back', cell(buildNewBusiness(cs, 2026, now, 24), 2026, 7, 'NSW, ACT').customers === 0);
-ok('an empty list gives empty months', buildNewBusiness([], 2026, now).months.every(m => Object.values(m.rows).every(c => c.customers === 0 && c.total === 0)));
+ok('an empty list gives empty months', buildNewBusiness([], 2026, now).months.every(m => [...Object.values(m.newRows), ...Object.values(m.reactivatedRows)].every(c => c.customers === 0 && c.total === 0)));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
