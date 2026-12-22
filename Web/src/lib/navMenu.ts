@@ -68,6 +68,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: '/assistant', label: 'Assistant', marketing: true },
       { to: '/promos', label: 'Promos' },
       { to: '/sales-tools', label: 'Sales Tools' },
+      { to: '/manual', label: 'Manual' },
       { to: '/misc', label: 'Misc', marketing: true },
       { to: '/settings', label: 'Settings', marketing: true },
     ],

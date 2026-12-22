@@ -16,6 +16,7 @@ import Planner from './pages/Planner';
 import Reports from './pages/Reports';
 import Ellen from './pages/Ellen';
 import ReportBuilder from './pages/ReportBuilder';
+import Manual from './pages/Manual';
 import Misc from './pages/Misc';
 import ProductSearch from './pages/ProductSearch';
 import Orders from './pages/Orders';
@@ -79,6 +80,7 @@ function Routed() {
         <Route path="ellen" element={<Ellen />} />
         <Route path="reports" element={<Reports />} />
         <Route path="reports/builder" element={<ReportBuilder />} />
+        <Route path="manual" element={<Manual />} />
         <Route path="misc" element={<Misc />} />
         <Route path="products" element={<ProductSearch />} />
         <Route path="catalogue" element={<Catalogue />} />

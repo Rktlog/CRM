@@ -27,6 +27,7 @@ import { calendarRouter, calendarCronRouter, calendarCallbackRouter } from './ro
 import { orderingRouter } from './routes/ordering';
 import { marketingDashboardRouter } from './routes/marketingDashboard';
 import { liewoodRouter } from './routes/liewood';
+import { manualRouter } from './routes/manual';
 import { tradeshowRouter } from './routes/tradeshow';
 import { tradeshowExtraRouter } from './routes/tradeshowExtra';
 import { promosRouter } from './routes/promos';
@@ -110,6 +111,7 @@ app.use('/ai', requireAuth, aiRouter);
 app.use('/ordering', requireAuth, orderingRouter);   // the Ordering page (managers): what to order, from the database
 app.use('/mkt', requireAuth, marketingDashboardRouter);   // the marketing dashboard (managers only)
 app.use('/liewood', requireAuth, liewoodRouter);   // Liewood orders against their DEAR purchase orders
+app.use('/manual', requireAuth, manualRouter);   // how-to guides as PDFs: everyone reads, managers add
 app.use('/sales-tools', requireAuth, salesToolsRouter);   // saved links and email templates for the sales team
 app.use('/promos', requireAuth, promosRouter);   // promos: the list, the promos given to each customer and allocated to their orders, and the orders that used each one
 app.use('/tradeshow', requireAuth, tradeshowExtraRouter);   // trade shows part 2: offers, freight rates, payments, appointments, checklist, feedback, history, comparison, Ask Claude (before tradeshowRouter)
