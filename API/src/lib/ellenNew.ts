@@ -15,7 +15,9 @@ import { ELLEN_STATES, ellenRowFor } from './ellenTable';
 export const REACTIVATE_AFTER_MONTHS = 12;
 
 export type NewBizCustomer = { id: string; region: string | null | undefined; sales: { date: Date; amount: number }[] };
-export type NewBizMonth = { key: string; year: number; month: number; status: 'done' | 'partial' | 'future'; rows: Record<string, { customers: number; total: number }>; newCustomers: number; reactivatedCustomers: number };
+export type NewBizCell = { customers: number; total: number };
+/** newRows and reactivatedRows: state row -> customers and total. A customer is in one or the other in a given month, never both. */
+export type NewBizMonth = { key: string; year: number; month: number; status: 'done' | 'partial' | 'future'; newRows: Record<string, NewBizCell>; reactivatedRows: Record<string, NewBizCell> };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const monthIndex = (d: Date) => d.getFullYear() * 12 + d.getMonth();
@@ -36,7 +38,7 @@ export function buildNewBusiness(customers: NewBizCustomer[], fy: number, now: D
     const idx = y * 12 + m;
     out.set(idx, {
       key: `${y}-${m}`, year: y, month: m, status: idx < cur ? 'done' : idx > cur ? 'future' : 'partial',
-      rows: Object.fromEntries(rows.map(r => [r, { customers: 0, total: 0 }])), newCustomers: 0, reactivatedCustomers: 0,
+      newRows: Object.fromEntries(rows.map(r => [r, { customers: 0, total: 0 }])), reactivatedRows: Object.fromEntries(rows.map(r => [r, { customers: 0, total: 0 }])),
     });
   }
   for (const c of customers) {
@@ -53,9 +55,9 @@ export function buildNewBusiness(customers: NewBizCustomer[], fy: number, now: D
       const cell = out.get(idx);
       if (!cell) continue;
       const total = sales.filter(s => monthIndex(s.date) === idx).reduce((t, s) => t + s.amount, 0);
-      cell.rows[row].customers += 1;
-      cell.rows[row].total = r2(cell.rows[row].total + total);
-      if (kind === 'new') cell.newCustomers += 1; else cell.reactivatedCustomers += 1;
+      const target = (kind === 'new' ? cell.newRows : cell.reactivatedRows)[row];
+      target.customers += 1;
+      target.total = r2(target.total + total);
     }
   }
   return { fy, months: [...out.values()], rows, afterMonths: months };
